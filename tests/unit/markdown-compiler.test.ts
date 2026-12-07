@@ -118,8 +118,87 @@ $$
 
     const html = compiler.render(md);
 
-    expect(html).toContain('<div class="warning">');
+    expect(html).toContain('<div class="md2pdf-container warning">');
     expect(html).toContain("警告エリアの内容です。");
+    expect(html).not.toContain("md2pdf-container-title");
+  });
+
+  it.each(["info", "warning", "tip", "details"])(
+    "カスタムコンテナ %s の題名が、本文の前に出る。",
+    (name) => {
+      const html = compiler.render(`::: ${name} 注意する点\n本文です。\n:::`);
+
+      expect(html).toBe(
+        `<div class="md2pdf-container ${name}">\n` +
+          '<p class="md2pdf-container-title">注意する点</p>\n' +
+          "<p>本文です。</p>\n</div>\n"
+      );
+    }
+  );
+
+  it.each([
+    { name: "空白を挟まない指定", markdown: ":::tip   題名   \n本文\n:::", title: "題名" },
+    {
+      name: "インラインの記法",
+      markdown: "::: info **強調** と `code`\n本文\n:::",
+      title: "<strong>強調</strong> と <code>code</code>",
+    },
+    {
+      name: "HTML の特殊文字",
+      markdown: '::: info a < b & "c"\n本文\n:::',
+      title: "a &lt; b &amp; &quot;c&quot;",
+    },
+    {
+      name: "参照形式のリンク",
+      markdown: "::: info [資料][ref]\n本文\n:::\n\n[ref]: https://example.com",
+      title: '<a href="https://example.com">資料</a>',
+    },
+    {
+      name: "%% コメント",
+      markdown: "::: info 題名 %%秘密%%\n本文\n:::",
+      title: "題名",
+    },
+    {
+      name: "インラインコードの中の %%",
+      markdown: "::: info `%%a%%` の説明\n本文\n:::",
+      title: "<code>%%a%%</code> の説明",
+    },
+    {
+      name: "数式の中の %%",
+      markdown: "::: info $a %% b %% c$\n本文\n:::",
+      title: '<span class="math math-inline">$a %% b %% c$</span>',
+    },
+    {
+      name: "URL の中の %%",
+      markdown: "::: info https://example.com/%%a%%b\n本文\n:::",
+      title: '<a href="https://example.com/%25%25a%25%25b">https://example.com/%%a%%b</a>',
+    },
+    {
+      name: "対の無い %%",
+      markdown: "::: info 割合 %% の話\n本文\n:::",
+      title: "割合 %% の話",
+    },
+  ])("コンテナの題名の$nameを処理する。", ({ markdown, title }) => {
+    const html = compiler.render(markdown);
+
+    expect(html).toContain(`<p class="md2pdf-container-title">${title}</p>\n<p>本文</p>`);
+    expect(html).not.toContain("秘密");
+  });
+
+  it("題名が %% コメントだけのコンテナには、題名の要素を出さない。", () => {
+    const html = compiler.render("::: info %%秘密%%\n本文\n:::");
+
+    expect(html).toBe('<div class="md2pdf-container info">\n<p>本文</p>\n</div>\n');
+  });
+
+  it("入れ子のコンテナは、それぞれの題名を出して閉じる。", () => {
+    const html = compiler.render(":::: details 外側\n::: tip 内側\n本文\n:::\n::::\n\n後続");
+
+    expect(html).toBe(
+      '<div class="md2pdf-container details">\n<p class="md2pdf-container-title">外側</p>\n' +
+        '<div class="md2pdf-container tip">\n<p class="md2pdf-container-title">内側</p>\n' +
+        "<p>本文</p>\n</div>\n</div>\n<p>後続</p>\n"
+    );
   });
 
   it("見出しにアンカー ID が付与される。", () => {

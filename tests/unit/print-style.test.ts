@@ -25,6 +25,13 @@ describe("Print Styles & @page Rules", () => {
       expect(BASE_PRINT_CSS).toContain("break-after: page !important;");
     });
 
+    it("カスタムコンテナの途中と、題名の直後の改ページを避ける。", () => {
+      expect(BASE_PRINT_CSS).toMatch(
+        /\.md2pdf-container,[^{}]*\{\s*break-inside: avoid !important;/
+      );
+      expect(BASE_PRINT_CSS).toMatch(/\.md2pdf-container-title[^{}]*\{\s*break-after: avoid-page/);
+    });
+
     it("ダイアグラムと画像の紙面はみ出し防止 (max-width: 100%) が設定されている。", () => {
       expect(BASE_PRINT_CSS).toContain(".md2pdf-mermaid-container svg");
       expect(BASE_PRINT_CSS).toContain(".md2pdf-tikz-container svg");

@@ -2,8 +2,8 @@ import MarkdownIt from "markdown-it";
 import hljs from "highlight.js";
 import markdownItGithubAlerts from "markdown-it-github-alerts";
 import markdownItCheckbox from "markdown-it-checkbox";
-import markdownItContainer from "markdown-it-container";
 import { obsidianCommentPlugin } from "./plugins/comment";
+import { containerPlugin } from "./plugins/container";
 import { headingIdPlugin } from "./plugins/heading-id";
 import { mathPlugin } from "./plugins/math";
 import { plantUmlBlockPlugin } from "./plugins/plantuml";
@@ -186,7 +186,7 @@ export class MarkdownCompiler {
    * - Obsidian の `%%` コメントの除去。
    * - タスクリスト / チェックボックス (- [ ] / - [x])
    * - 文書の中で重複しない見出しアンカー ID。
-   * - カスタムコンテナ (::: warning 等)
+   * - 題名付きのカスタムコンテナ (::: warning 等)
    * - Mermaid / PlantUML / TikZ フェンスブロックのレンダリング。
    * - フェンスの外の `@startuml` 〜 `@enduml` のレンダリング (PlantUML)。
    *
@@ -219,12 +219,7 @@ export class MarkdownCompiler {
     // チェックボックスの記号を除いた見出しから `id` を作るため、チェックボックスより後に登録する。
     md.use(headingIdPlugin, defaultSlugify);
 
-    if (markdownItContainer) {
-      md.use(markdownItContainer, "warning");
-      md.use(markdownItContainer, "info");
-      md.use(markdownItContainer, "tip");
-      md.use(markdownItContainer, "details");
-    }
+    md.use(containerPlugin);
 
     /** デフォルトのフェンスレンダラー関数。 */
     const defaultFence = md.renderer.rules.fence?.bind(md.renderer.rules);

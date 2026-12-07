@@ -1,6 +1,6 @@
 /**
  * 全テーマ共通のベース CSS スタイル定義。
- * リセット、共通レイアウト、テーブル、ダイアグラムコンテナ、GFM アラート等を含む。
+ * リセット、共通レイアウト、テーブル、ダイアグラムコンテナ、GFM アラート、カスタムコンテナ等を含む。
  */
 export const BASE_THEME_CSS = `
 /* 1. 基本レイアウト */
@@ -173,7 +173,49 @@ div.markdown-alert.markdown-alert-tip > p.markdown-alert-title {
   color: #d1242f;
 }
 
-/* 8. ダイアグラムコンテナ (TikZ / Mermaid / PlantUML) */
+/* 8. カスタムコンテナ (::: info 等) */
+div.md2pdf-container {
+  padding: 0.5rem 1rem;
+  margin-bottom: 1rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+
+p.md2pdf-container-title {
+  font-weight: 700;
+}
+
+/* 背景は半透明にして、テーマの背景色に重ねる */
+div.md2pdf-container.info {
+  border-color: rgba(9, 105, 218, 0.4);
+  background-color: rgba(9, 105, 218, 0.08);
+}
+.md2pdf-container.info > p.md2pdf-container-title {
+  color: #0969da;
+}
+
+div.md2pdf-container.tip {
+  border-color: rgba(26, 127, 55, 0.4);
+  background-color: rgba(26, 127, 55, 0.08);
+}
+.md2pdf-container.tip > p.md2pdf-container-title {
+  color: #1a7f37;
+}
+
+div.md2pdf-container.warning {
+  border-color: rgba(154, 103, 0, 0.4);
+  background-color: rgba(212, 167, 44, 0.12);
+}
+.md2pdf-container.warning > p.md2pdf-container-title {
+  color: #9a6700;
+}
+
+div.md2pdf-container.details {
+  border-color: rgba(128, 138, 148, 0.4);
+  background-color: rgba(128, 138, 148, 0.08);
+}
+
+/* 9. ダイアグラムコンテナ (TikZ / Mermaid / PlantUML) */
 .md2pdf-mermaid-container,
 .md2pdf-tikz-container,
 .md2pdf-plantuml-container {
@@ -207,7 +249,7 @@ div.markdown-alert.markdown-alert-tip > p.markdown-alert-title {
   margin-bottom: 8px;
 }
 
-/* 9. 画像 */
+/* 10. 画像 */
 body img {
   max-width: 100%;
   height: auto;
