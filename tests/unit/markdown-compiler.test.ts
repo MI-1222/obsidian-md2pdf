@@ -203,6 +203,227 @@ $$
   });
 });
 
+describe("%% コメント", () => {
+  it("行内と複数行のコメントの中身を出力しない。", () => {
+    const compiler = new MarkdownCompiler();
+    const html = compiler.render("前半 %%秘密1%% 後半\n\n%%\n秘密2\n\n秘密3\n%%\n\n末尾\n");
+
+    expect(html).not.toContain("秘密");
+    expect(html).not.toContain("%%");
+    expect(html).toContain("前半");
+    expect(html).toContain("後半");
+    expect(html).toContain("末尾");
+  });
+
+  it.each([
+    { name: "行内", input: "a %%秘密%% b", expected: "<p>a  b</p>\n" },
+    { name: "1 行に 2 つ", input: "a %%秘密%% b %%秘密%% c", expected: "<p>a  b  c</p>\n" },
+    { name: "同じ段落の複数行", input: "前 %%\n秘密\n%% 後", expected: "<p>前  後</p>\n" },
+    { name: "行全体", input: "%%秘密%%\n本文", expected: "<p>本文</p>\n" },
+    {
+      name: "段落の途中の行全体",
+      input: "本文\n%%秘密%%\n続き",
+      expected: "<p>本文\n\n続き</p>\n",
+    },
+    { name: "後ろに本文がある行頭", input: "%%秘密%% 本文", expected: "<p> 本文</p>\n" },
+    { name: "区切りだけの行で挟む", input: "%%\n秘密\n%%\n本文", expected: "<p>本文</p>\n" },
+    {
+      name: "区切りと同じ行に中身がある",
+      input: "%% 秘密1\n\n秘密2 %%\n本文",
+      expected: "<p>本文</p>\n",
+    },
+    {
+      name: "段落の直後の行から始まる",
+      input: "本文\n%%\n秘密\n\n秘密\n%%",
+      expected: "<p>本文</p>\n",
+    },
+    {
+      name: "行頭の閉じ忘れは文書の末尾まで",
+      input: "前の行\n\n%%\n秘密\n\n秘密の最後の行",
+      expected: "<p>前の行</p>\n",
+    },
+    {
+      name: "閉じの後ろの文字は残る",
+      input: "%%\n秘密\n%% 後ろの文字",
+      expected: "<p>後ろの文字</p>\n",
+    },
+    {
+      name: "閉じの後ろの深い字下げはコードにしない",
+      input: "%%\n秘密\n%%      後ろの文字",
+      expected: "<p>後ろの文字</p>\n",
+    },
+    {
+      name: "閉じの行で次のコメントが始まる",
+      input: "%%\n秘密1\n%% %%\n秘密2\n\n秘密3\n%%\n末尾",
+      expected: "<p>末尾</p>\n",
+    },
+    {
+      name: "コメントの中のコードフェンス",
+      input: "%%\n```\n秘密\n```\n%%\n本文",
+      expected: "<p>本文</p>\n",
+    },
+    {
+      name: "コメントの中のインラインコードにある区切り",
+      input: "a %% 秘密 `%%` 秘密 %% b",
+      expected: "<p>a  b</p>\n",
+    },
+    {
+      name: "引用の中",
+      input: "> %%\n> 秘密\n>\n> 秘密\n> %%\n> 本文",
+      expected: "<blockquote>\n<p>本文</p>\n</blockquote>\n",
+    },
+    {
+      name: "引用の中で `>` の無い行を含む",
+      input: "> %%\n秘密\n> %%\n\n本文",
+      expected: "<blockquote></blockquote>\n<p>本文</p>\n",
+    },
+    {
+      name: "箇条書きの中",
+      input: "- 項目\n\n  %%\n  秘密\n\n  秘密\n  %%\n\n本文",
+      expected: "<ul>\n<li>\n<p>項目</p>\n</li>\n</ul>\n<p>本文</p>\n",
+    },
+    {
+      name: "箇条書きの中の閉じ忘れは項目の終わりまで",
+      input: "- 項目\n\n  %%\n  秘密\n\n本文",
+      expected: "<ul>\n<li>\n<p>項目</p>\n</li>\n</ul>\n<p>本文</p>\n",
+    },
+  ])("$name のコメントを除く。", ({ input, expected }) => {
+    expect(new MarkdownCompiler().render(input)).toBe(expected);
+  });
+
+  it.each([
+    {
+      name: "表のセル",
+      input: "| a %%秘密%% | b |\n| --- | --- |\n| c | d %%秘密%% |",
+      kept: ["<th>a </th>", "<th>b</th>", "<td>c</td>", "<td>d </td>"],
+    },
+    { name: "表の直後の行", input: "| a |\n| --- |\n| b |\n%%\n秘密\n%%", kept: ["<td>b</td>"] },
+    {
+      name: "見出しとその id",
+      input: "# 見出し %%秘密%%",
+      kept: ['<h1 id="見出し">見出し </h1>'],
+    },
+    {
+      name: "GitHub Alerts の題名",
+      input: "> [!NOTE] 題名 %%秘密%%\n> 本文",
+      kept: ["</svg>題名</p>", "<p>本文</p>"],
+    },
+    {
+      name: "GitHub Alerts の題名から続く複数行",
+      input: "> [!NOTE] 題名 %%\n> 秘密\n> %%",
+      kept: ["</svg>題名</p>"],
+    },
+    {
+      name: "GitHub Alerts の本文",
+      input: "> [!NOTE]\n> %%\n> 秘密\n> %%\n> 本文",
+      kept: ["</svg>Note</p>", "<p>本文</p>"],
+    },
+  ])("$name のコメントの中身を出力しない。", ({ input, kept }) => {
+    const html = new MarkdownCompiler().render(input);
+
+    expect(html).not.toContain("秘密");
+    expect(html).not.toContain("%%");
+    for (const text of kept) {
+      expect(html).toContain(text);
+    }
+  });
+
+  it("表のセルの対の無い %% を、後ろの行のコメントと対にしない。", () => {
+    const html = new MarkdownCompiler().render("| a |\n| --- |\n| 50%% |\n%%\n秘密\n%%");
+
+    expect(html).toContain("<td>50%%</td>");
+    expect(html).not.toContain("秘密");
+  });
+
+  it.each([
+    { name: "GitHub Alerts の本文の数式", input: "> [!NOTE]\n> $a %% b %% c$" },
+    { name: "GitHub Alerts でない callout の数式", input: "> [!info] $a %% b %% c$" },
+  ])("$name の %%%% を残す。", ({ input }) => {
+    expect(new MarkdownCompiler().render(input)).toContain("$a %% b %% c$");
+  });
+
+  it("GitHub Alerts の題名で開いたコメントの後ろの文字は、本文に出す。", () => {
+    const html = new MarkdownCompiler().render("> [!NOTE] 題名 %%\n> 秘密\n> %% 本文");
+
+    expect(html).toContain("</svg>題名</p>");
+    expect(html).toContain("<p>本文</p>");
+    expect(html).not.toContain("秘密");
+  });
+
+  it("字下げした閉じの行の後ろの文字を、コードにしない。", () => {
+    const html = new MarkdownCompiler().render("%%\n秘密\n    %% 後ろの文字");
+
+    expect(html).toBe("<p>後ろの文字</p>\n");
+  });
+
+  it("GitHub Alerts の題名のエスケープした %% を残す。", () => {
+    const html = new MarkdownCompiler().render("> [!NOTE] \\%%題名%%\n> 本文");
+
+    expect(html).toContain("題名%%</p>");
+  });
+
+  it("題名がコメントだけの GitHub Alerts は、既定の題名を出す。", () => {
+    const html = new MarkdownCompiler().render("> [!NOTE] %%秘密%%\n> 本文");
+
+    expect(html).toContain("</svg>Note</p>");
+    expect(html).toContain("<p>本文</p>");
+  });
+
+  it.each([
+    { name: "言語の無いコードブロック", input: "```\n%%a%%\n%%\n```" },
+    { name: "チルダのコードブロック", input: "~~~text\n%%\n~~~" },
+    { name: "字下げのコードブロック", input: "    %%\n    a\n    %%" },
+    { name: "インラインコード", input: "`%%a%%` と `%%`" },
+    { name: "行の途中の閉じ忘れの後のインラインコード", input: "記号 %% は `%%` と書く" },
+    { name: "複数行のインラインコード", input: "`a\n%%\nb`" },
+    { name: "数式のブロック", input: "$$\n%% a\n$$" },
+  ])("$name の %%%% を残す。", ({ input }) => {
+    const html = new MarkdownCompiler().render(input);
+
+    expect(html.match(/%%/g)).toHaveLength(input.match(/%%/g)!.length);
+  });
+
+  it.each([
+    {
+      name: "行の途中の閉じ忘れ",
+      input: "前半 %% 後半\n\n次の段落",
+      expected: "<p>前半 %% 後半</p>\n<p>次の段落</p>\n",
+    },
+    {
+      name: "空行をまたぐ行の途中の区切り",
+      input: "前半 %% 中身1\n\n中身2 %% 後半",
+      expected: "<p>前半 %% 中身1</p>\n<p>中身2 %% 後半</p>\n",
+    },
+  ])("$name は、すべての文字を残す。", ({ input, expected }) => {
+    expect(new MarkdownCompiler().render(input)).toBe(expected);
+  });
+
+  it("エスケープした %% と、単独の % を残す。", () => {
+    const compiler = new MarkdownCompiler();
+
+    expect(compiler.render("\\%%a%%")).toBe("<p>%%a%%</p>\n");
+    expect(compiler.render("100% と 50%")).toBe("<p>100% と 50%</p>\n");
+  });
+
+  it.each(["mermaid", "tikz"])("%s の図のソースの %%%% を残す。", (language) => {
+    const code = "%%{init: {}}%%\n%% 注釈\n";
+    const html = new MarkdownCompiler().render(`\`\`\`${language}\n${code}\`\`\``);
+
+    expect(html).toContain(`data-code="${encodeURIComponent(code)}"`);
+  });
+
+  it.each([
+    { name: "区切りの行で挟んだ", input: "%%\n@startuml\nA -> B\n@enduml\n%%", expected: "" },
+    {
+      name: "行の途中から挟んだ",
+      input: "本文 %%\n@startuml\nA -> B\n@enduml\n%%",
+      expected: "<p>本文 </p>\n",
+    },
+  ])("$name コメントの中の PlantUML は出力しない。", ({ input, expected }) => {
+    expect(new MarkdownCompiler().render(input)).toBe(expected);
+  });
+});
+
 describe("stripFrontmatter", () => {
   it.each([
     { name: "通常の frontmatter", input: "---\ntitle: X\n---\n本文\n", expected: "本文\n" },

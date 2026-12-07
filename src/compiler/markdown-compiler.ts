@@ -4,6 +4,7 @@ import markdownItGithubAlerts from "markdown-it-github-alerts";
 import markdownItCheckbox from "markdown-it-checkbox";
 import markdownItContainer from "markdown-it-container";
 import markdownItNamedHeaders from "markdown-it-named-headers";
+import { obsidianCommentPlugin } from "./plugins/comment";
 import { mathPlugin } from "./plugins/math";
 import { plantUmlBlockPlugin } from "./plugins/plantuml";
 
@@ -182,6 +183,7 @@ export class MarkdownCompiler {
    *
    * - 数式レンダリングプラグイン (MathJax3)
    * - GitHub スタイルアラート (> [!NOTE] 等)
+   * - Obsidian の `%%` コメントの除去。
    * - タスクリスト / チェックボックス (- [ ] / - [x])
    * - 見出しアンカー ID (Named Headers)
    * - カスタムコンテナ (::: warning 等)
@@ -207,6 +209,8 @@ export class MarkdownCompiler {
     if (markdownItGithubAlerts) {
       md.use(markdownItGithubAlerts);
     }
+    // GitHub Alerts の題名より先に処理するため、アラートのプラグインより後に登録する。
+    md.use(obsidianCommentPlugin);
 
     if (markdownItCheckbox) {
       md.use(markdownItCheckbox);
@@ -264,7 +268,7 @@ export class MarkdownCompiler {
   /**
    * Markdown 文字列を同期的に HTML 文字列にレンダリングする。
    * (Mermaid や TikZ 等の非同期要素はプレースホルダーのまま出力される)。
-   * 文書の先頭の frontmatter は出力しない。
+   * 文書の先頭の frontmatter と、`%%` コメントは出力しない。
    *
    * @param markdown - 入力 Markdown テキスト。
    * @param overrideOptions - レンダリング時の一時的な上書きオプション (任意)。

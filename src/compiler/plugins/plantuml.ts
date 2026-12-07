@@ -1,5 +1,6 @@
 import MarkdownIt from "markdown-it";
 import { renderPlantUmlToHtml } from "../renderers/plantuml";
+import { isInsideParagraphSpan } from "./inline-span";
 import type { PlantUmlRenderOptions } from "../types";
 
 type MarkdownItInstance = ReturnType<typeof MarkdownIt>;
@@ -17,46 +18,13 @@ const END_LINE = /^@enduml\s*$/i;
 const FENCE_LINE = /^(?:```|~~~)/;
 
 /**
- * 指定した位置が、前の位置から続くインラインコードの内側かを調べる。
- * 対になる記号の無いバッククォートと、エスケープしたバッククォートは開始とみなさない。
- *
- * @param text - 段落の文字列。
- * @param position - 調べる位置。
- * @returns インラインコードの内側なら `true`。
- */
-function isInsideCodeSpan(text: string, position: number): boolean {
-  /** エスケープした文字、または連続するバッククォート。 */
-  const opener = /\\[\s\S]|`+/g;
-
-  for (let open = opener.exec(text); open && open.index < position; open = opener.exec(text)) {
-    if (open[0][0] !== "`") {
-      continue;
-    }
-    /** 開始と同じ長さの、閉じ側のバッククォートを探す正規表現。 */
-    const closer = new RegExp(`(?<!\`)\`{${open[0].length}}(?!\`)`, "g");
-    closer.lastIndex = opener.lastIndex;
-    /** 閉じ側の一致。 */
-    const close = closer.exec(text);
-    if (!close) {
-      continue;
-    }
-    if (close.index >= position) {
-      return true;
-    }
-    opener.lastIndex = closer.lastIndex;
-  }
-
-  return false;
-}
-
-/**
  * フェンスの外に書かれた `@startuml` 〜 `@enduml` を 1 つのブロックとして扱う規則。
  *
  * 開始と終了はそれぞれ行頭に置く。次の場合は図とみなさず、本文として残す。
  *
  * - 終了行より先に、行頭のコードフェンス、次の開始行、引用や箇条書きの終わりが現れる
  * - 開始行や終了行が、字下げのコードブロックにあたる位置にある
- * - 開始行が、前の行から続くインラインコードの内側にある
+ * - 開始行が、前の行から続くインラインコードや `%%` コメントの内側にある
  */
 const plantUmlBlock: BlockRule = (state, startLine, endLine, silent) => {
   if (state.sCount[startLine] - state.blkIndent >= 4) {
@@ -72,20 +40,8 @@ const plantUmlBlock: BlockRule = (state, startLine, endLine, silent) => {
   }
 
   // 段落の中断を判定する場合は、`state.line` が段落の側の開始行を指す。
-  if (silent && state.line < startLine) {
-    /** 開始行より前の、同じ段落の行。 */
-    const before: string[] = [];
-    for (let line = startLine - 1; line >= state.line && !state.isEmpty(line); line--) {
-      before.unshift(lineText(line));
-    }
-    /** 開始行以降の、同じ段落の行。 */
-    const after: string[] = [];
-    for (let line = startLine; line < endLine && !state.isEmpty(line); line++) {
-      after.push(lineText(line));
-    }
-    if (isInsideCodeSpan([...before, ...after].join("\n"), before.join("\n").length)) {
-      return false;
-    }
+  if (silent && state.line < startLine && isInsideParagraphSpan(state, startLine, endLine)) {
+    return false;
   }
 
   for (let line = startLine + 1; line < endLine; line++) {
