@@ -1,3 +1,4 @@
+import { getMathStyleSheet } from "../compiler/renderers/math";
 import { BASE_THEME_CSS } from "./themes/base";
 import { MARKDOWN_THEMES } from "./themes/markdown";
 import { HIGHLIGHT_THEMES } from "./themes/highlight";
@@ -45,7 +46,7 @@ function escapeHtml(text: string): string {
 
 /**
  * スタイル設定および PDF レイアウト設定に基づいて統合された CSS 文字列を生成する。
- * ベース CSS、Markdown テーマ、ハイライトテーマ、ユーザーカスタム CSS、印刷スタイル (`@page`, `@media print`) を順にマージする。
+ * ベース CSS、数式の CSS、Markdown テーマ、ハイライトテーマ、ユーザーカスタム CSS、印刷スタイル (`@page`, `@media print`) を順にマージする。
  *
  * @param settings - スタイル設定オブジェクト。
  * @param layoutSettings - PDF レイアウト設定オブジェクト。
@@ -71,10 +72,16 @@ export function buildThemeCss(
   /** 印刷用 CSS (`@page` ルールおよび `@media print` スタイル)。 */
   const printCss = buildPrintCss(layoutSettings);
 
-  /** 結合済み CSS。 */
-  const combinedCss =
-    `${BASE_THEME_CSS}\n${markdownThemeCss}\n${highlightThemeCss}\n${customCss}\n${printCss}`.trim();
-  return combinedCss;
+  /** 結合する順の CSS 一覧。後ろの CSS が優先される。 */
+  const cssParts = [
+    BASE_THEME_CSS,
+    getMathStyleSheet(),
+    markdownThemeCss,
+    highlightThemeCss,
+    customCss,
+    printCss,
+  ];
+  return cssParts.join("\n").trim();
 }
 
 /**

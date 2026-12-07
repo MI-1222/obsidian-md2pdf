@@ -249,6 +249,20 @@ div.md2pdf-container.details {
   margin-bottom: 8px;
 }
 
+/* 描画に失敗した数式。行内の場合は枠を付けず、文の中に収める。 */
+div.md2pdf-math-error {
+  border: 1px solid #f85149;
+  border-radius: 6px;
+  padding: 12px;
+  margin: 12px 0;
+  background-color: rgba(248, 81, 73, 0.1);
+  text-align: left;
+}
+
+span.md2pdf-math-error {
+  background-color: rgba(248, 81, 73, 0.1);
+}
+
 /* 10. 画像 */
 body img {
   max-width: 100%;

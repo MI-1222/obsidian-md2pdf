@@ -1,6 +1,21 @@
 import { describe, it, expect, vi } from "vitest";
 import { MarkdownCompiler, stripFrontmatter } from "@/compiler";
 
+/** 変換し、数式の描画規則に渡った TeX の文字列も返す。 */
+function renderCapturingTex(markdown: string): { html: string; tex: string[] } {
+  const compiler = new MarkdownCompiler();
+  const rules = compiler.getMarkdownItInstance().renderer.rules;
+  const tex: string[] = [];
+  for (const name of ["math_inline", "math_block"]) {
+    const original = rules[name]!;
+    rules[name] = (tokens, idx, options, env, self) => {
+      tex.push(tokens[idx].content);
+      return original(tokens, idx, options, env, self);
+    };
+  }
+  return { html: compiler.render(markdown), tex };
+}
+
 describe("MarkdownCompiler", () => {
   const compiler = new MarkdownCompiler();
 
@@ -76,9 +91,9 @@ $$
     /** レンダリング後 HTML 文字列。 */
     const html = compiler.render(md);
 
-    expect(html).toContain('<span class="math math-inline">$E = mc^2$</span>');
-    expect(html).toContain('<div class="math math-block">');
-    expect(html).toContain("\\frac{a}{b} = c");
+    expect(html).toContain('<span class="math math-inline"><mjx-container');
+    expect(html).toContain('<div class="math math-block"><mjx-container');
+    expect(html).not.toContain("\\frac{a}{b} = c");
   });
 
   it("markdown-it-github-alerts による GitHub スタイルアラートがレンダリングされる。", () => {
@@ -162,11 +177,6 @@ $$
       name: "インラインコードの中の %%",
       markdown: "::: info `%%a%%` の説明\n本文\n:::",
       title: "<code>%%a%%</code> の説明",
-    },
-    {
-      name: "数式の中の %%",
-      markdown: "::: info $a %% b %% c$\n本文\n:::",
-      title: '<span class="math math-inline">$a %% b %% c$</span>',
     },
     {
       name: "URL の中の %%",
@@ -501,10 +511,27 @@ describe("%% コメント", () => {
   });
 
   it.each([
-    { name: "GitHub Alerts の本文の数式", input: "> [!NOTE]\n> $a %% b %% c$" },
-    { name: "GitHub Alerts でない callout の数式", input: "> [!info] $a %% b %% c$" },
-  ])("$name の %%%% を残す。", ({ input }) => {
-    expect(new MarkdownCompiler().render(input)).toContain("$a %% b %% c$");
+    {
+      name: "GitHub Alerts の本文の数式",
+      input: "> [!NOTE]\n> $a %% b %% c$",
+      expected: "a %% b %% c",
+    },
+    {
+      name: "GitHub Alerts でない callout の数式",
+      input: "> [!info] $a %% b %% c$",
+      expected: "a %% b %% c",
+    },
+    {
+      name: "コンテナの題名の数式",
+      input: "::: info $a %% b %% c$\n本文\n:::",
+      expected: "a %% b %% c",
+    },
+    { name: "数式のブロック", input: "$$\n%% a\n$$", expected: "%% a\n" },
+  ])("$name の %%%% を、TeX の文字列に残す。", ({ input, expected }) => {
+    const { html, tex } = renderCapturingTex(input);
+
+    expect(tex).toEqual([expected]);
+    expect(html).toContain("<mjx-container");
   });
 
   it("GitHub Alerts の題名で開いたコメントの後ろの文字は、本文に出す。", () => {
@@ -541,7 +568,6 @@ describe("%% コメント", () => {
     { name: "インラインコード", input: "`%%a%%` と `%%`" },
     { name: "行の途中の閉じ忘れの後のインラインコード", input: "記号 %% は `%%` と書く" },
     { name: "複数行のインラインコード", input: "`a\n%%\nb`" },
-    { name: "数式のブロック", input: "$$\n%% a\n$$" },
   ])("$name の %%%% を残す。", ({ input }) => {
     const html = new MarkdownCompiler().render(input);
 
