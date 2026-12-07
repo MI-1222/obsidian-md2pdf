@@ -181,7 +181,7 @@ export class MarkdownCompiler {
   /**
    * 指定されたオプションに基づいて markdown-it インスタンスを生成・設定する。
    *
-   * - 数式レンダリングプラグイン (MathJax3)
+   * - 数式の SVG への描画 (MathJax3)
    * - GitHub スタイルアラート (> [!NOTE] 等)
    * - Obsidian の `%%` コメントの除去。
    * - タスクリスト / チェックボックス (- [ ] / - [x])

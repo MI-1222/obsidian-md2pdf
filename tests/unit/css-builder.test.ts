@@ -17,6 +17,22 @@ describe("CSS Builder & HTML Document Generator", () => {
       expect(css).toContain(".hljs");
     });
 
+    it("数式の配置と、描画に失敗した数式の CSS が含まれる。", () => {
+      /** 生成された CSS 文字列。 */
+      const css = buildThemeCss();
+
+      expect(css).toContain('mjx-container[jax="SVG"][display="true"]');
+      expect(css).toContain(".md2pdf-math-error");
+    });
+
+    it("数式の CSS は、利用者のカスタム CSS より前に置く。", () => {
+      /** 生成された CSS 文字列。 */
+      const css = buildThemeCss({ customCss: "mjx-container { color: green; }" });
+
+      expect(css.indexOf('mjx-container[jax="SVG"]')).toBeGreaterThan(-1);
+      expect(css.indexOf('mjx-container[jax="SVG"]')).toBeLessThan(css.indexOf("color: green"));
+    });
+
     it.each(["info", "warning", "tip", "details"])(
       "カスタムコンテナ %s の枠と背景色が含まれる。",
       (name) => {

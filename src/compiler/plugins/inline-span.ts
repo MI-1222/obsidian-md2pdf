@@ -100,6 +100,20 @@ function findInlineSpans(text: string): InlineSpan[] {
 }
 
 /**
+ * 指定した位置が、インラインコードの内側かを調べる。
+ * ほかの記法の閉じの記号を探すときに、コードの中の記号と対にしないために使う。
+ *
+ * @param text - 開始の記号より後ろの文字列。
+ * @param position - 調べる位置。
+ * @returns 内側なら `true`。
+ */
+export function isInsideCodeSpan(text: string, position: number): boolean {
+  return findInlineSpans(text).some(
+    (span) => span.type === "code" && span.start < position && position < span.end
+  );
+}
+
+/**
  * 題名を含む文字列から、1 行目で始まる `%%` コメントを取り除く。
  * 解析前の文字列から題名を取り出す前に使う。インラインコードの中と、2 行目以降で始まるコメントは変えない。
  * 行をまたぐコメントは改行 1 つに置き換え、後ろの文字が題名に続かないようにする。

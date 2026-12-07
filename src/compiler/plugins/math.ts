@@ -1,6 +1,11 @@
 import MarkdownIt from "markdown-it";
+import { createMathRenderer, type MathRenderer } from "../renderers/math";
+import { isInsideCodeSpan, isInsideParagraphSpan } from "./inline-span";
 
 type MarkdownItInstance = ReturnType<typeof MarkdownIt>;
+
+/** 段落の中断の判定が受け取る、ブロック解析の状態の型。 */
+type ParagraphState = Parameters<typeof isInsideParagraphSpan>[0];
 
 /** Token の最小型インターフェース。 */
 interface TokenLike {
@@ -124,7 +129,8 @@ function mathInline(state: StateInlineLike, silent: boolean): boolean {
 
   /** 閉じ区切り判定。 */
   const closeRes = isValidDelim(state, match);
-  if (!closeRes.canClose) {
+  // 閉じの候補がインラインコードの中にある場合は、開きの `$` を本文の文字とする。
+  if (!closeRes.canClose || isInsideCodeSpan(state.src.slice(start), match - start)) {
     if (!silent) {
       state.pending += "$";
     }
@@ -159,6 +165,16 @@ function mathBlock(state: StateBlockLike, start: number, end: number, silent: bo
   let max = state.eMarks[start];
 
   if (pos + 2 > max || state.src.slice(pos, pos + 2) !== "$$") {
+    return false;
+  }
+
+  // 段落の中断を判定する場合は、`state.line` が段落の側の開始行を指す。
+  // 前の行から続くインラインコードや `%%` コメントの内側では、段落を中断しない。
+  if (
+    silent &&
+    state.line < start &&
+    isInsideParagraphSpan(state as unknown as ParagraphState, start, end)
+  ) {
     return false;
   }
 
@@ -218,23 +234,28 @@ function mathBlock(state: StateBlockLike, start: number, end: number, silent: bo
   return true;
 }
 
+/** 変換ごとの数式の描画関数。キーは markdown-it の `env`。 */
+const renderers = new WeakMap<object, MathRenderer>();
+
 /**
- * HTML 特殊文字をエスケープする。
+ * 同じ変換の中で状態を引き継いで、数式を描画する。
  *
- * @param text - エスケープ対象の文字列。
- * @returns エスケープされた文字列。
+ * @param env - 変換ごとに作られる markdown-it の `env`。
+ * @param tex - 区切り記号を除いた TeX の文字列。
+ * @param display - 別行立ての数式の場合は `true`。
+ * @returns 描画結果の HTML 文字列。
  */
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+function renderWithEnv(env: object, tex: string, display: boolean): string {
+  let renderer = renderers.get(env);
+  if (!renderer) {
+    renderer = createMathRenderer();
+    renderers.set(env, renderer);
+  }
+  return renderer(tex, display);
 }
 
 /**
- * markdown-it 用の数式 ($...$ / $$...$$) パースプラグイン。
+ * markdown-it 用の数式 ($...$ / $$...$$) プラグイン。数式は SVG に描画する。
  *
  * @param md - markdown-it インスタンス。
  */
@@ -244,15 +265,14 @@ export function mathPlugin(md: MarkdownItInstance): void {
     alt: ["paragraph", "reference", "blockquote", "list"],
   });
 
-  md.renderer.rules.math_inline = (tokens: TokenLike[], idx: number) => {
-    /** 数式テキスト。 */
-    const content = escapeHtml(tokens[idx].content);
-    return `<span class="math math-inline">$${content}$</span>`;
+  // `env` を省いて描画規則を呼ぶ場合は、数式の間で状態を引き継がない。
+  md.renderer.rules.math_inline = (tokens, idx, _options, env = {}) => {
+    const svg = renderWithEnv(env, tokens[idx].content, false);
+    return `<span class="math math-inline">${svg}</span>`;
   };
 
-  md.renderer.rules.math_block = (tokens: TokenLike[], idx: number) => {
-    /** 数式テキスト。 */
-    const content = escapeHtml(tokens[idx].content);
-    return `<div class="math math-block">$$\n${content}\n$$</div>\n`;
+  md.renderer.rules.math_block = (tokens, idx, _options, env = {}) => {
+    const svg = renderWithEnv(env, tokens[idx].content, true);
+    return `<div class="math math-block">${svg}</div>\n`;
   };
 }
