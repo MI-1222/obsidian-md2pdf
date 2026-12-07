@@ -49,6 +49,62 @@ export function defaultSlugify(text: string): string {
 }
 
 /**
+ * 文書の先頭の `---` の行で挟まれた範囲に一致する正規表現。1 番目のグループは挟まれた中身。
+ * `m` フラグを付けず、`^` と `$` を文書の先頭と末尾に限る。
+ */
+const FRONTMATTER_RE =
+  /^﻿?---[ \t]*(?:\r\n|\r|\n)((?:[\s\S]*?(?:\r\n|\r|\n))??)---[ \t]*(?:\r\n|\r|\n|$)/;
+
+/**
+ * YAML の最上位のキーで始まる行 (引用符で囲んだキーと、そのままのキー)、
+ * または JSON 形式の開き括弧で始まる行に一致する正規表現。
+ * キーのコロンは、直後が空白か行末のものに限る。
+ * 箇条書き、引用、強調など、Markdown の記号で始まる行には一致しない。
+ */
+const YAML_KEY_LINE_RE =
+  /^(?:\{|(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]*:(?:[ \t]|$)|(?![-?][ \t])[^\s#"'[\]{}&*!|>%@`](?:(?![ \t]#).)*?:(?:[ \t]|$))/;
+
+/**
+ * `---` の行で挟まれた中身が、プロパティの定義かを判定する。
+ * 空行だけの場合と、空行とコメントを除いた最初の行がキーで始まる場合を定義とみなす。
+ * コメントだけの中身は、Markdown の見出しと区別できないため定義とみなさない。
+ *
+ * @param body - 区切り行を除いた中身。
+ * @returns プロパティの定義とみなす場合は `true`。
+ */
+function isPropertiesBlock(body: string): boolean {
+  /** 中身の行のうち、空行でないもの。 */
+  const lines = body.split(/\r\n|\r|\n/).filter((line) => line.trim() !== "");
+  if (lines.length === 0) {
+    return true;
+  }
+
+  /** コメントでない最初の行。 */
+  const firstLine = lines.find((line) => !line.trimStart().startsWith("#"));
+  return firstLine !== undefined && YAML_KEY_LINE_RE.test(firstLine);
+}
+
+/**
+ * 文書の先頭の frontmatter (`---` の行で挟まれた YAML) を取り除く。
+ *
+ * 1 行目が `---` で、後続に閉じの `---` の行があり、中身が空か `キー: 値` の形で
+ * 始まる場合だけを frontmatter とみなす。それ以外は、水平線で挟んだ本文として残す。
+ * 区切り行は末尾の空白とタブを許し、先頭の BOM は無視する。
+ * 最初のキーより後の YAML の妥当性は検査しない。
+ *
+ * @param markdown - 入力 Markdown テキスト。
+ * @returns frontmatter を除いた Markdown テキスト。frontmatter が無い場合は入力のまま。
+ */
+export function stripFrontmatter(markdown: string): string {
+  /** 先頭の `---` で挟まれた範囲の一致結果。 */
+  const match = FRONTMATTER_RE.exec(markdown);
+  if (!match || !isPropertiesBlock(match[1])) {
+    return markdown;
+  }
+  return markdown.slice(match[0].length);
+}
+
+/**
  * ファイルインクルード構文 (`!!!include(...)!!!` および `:[...](...)`) を再帰的に解決する。
  * モバイル環境など Node.js の fs が利用できない環境でも Vault アダプタ経由で安全に動作する。
  *
@@ -208,6 +264,7 @@ export class MarkdownCompiler {
   /**
    * Markdown 文字列を同期的に HTML 文字列にレンダリングする。
    * (Mermaid や TikZ 等の非同期要素はプレースホルダーのまま出力される)。
+   * 文書の先頭の frontmatter は出力しない。
    *
    * @param markdown - 入力 Markdown テキスト。
    * @param overrideOptions - レンダリング時の一時的な上書きオプション (任意)。
@@ -218,7 +275,7 @@ export class MarkdownCompiler {
     const activeOptions = overrideOptions ? { ...this.options, ...overrideOptions } : this.options;
 
     /** 処理中 Markdown 文字列。 */
-    let processedMd = markdown;
+    let processedMd = stripFrontmatter(markdown);
     if (activeOptions.fileReader) {
       processedMd = resolveIncludes(processedMd, activeOptions.fileReader);
     }
