@@ -295,6 +295,53 @@ describe("TikZ Hybrid Renderer", () => {
       expect(result).toContain("<p>After</p>");
       expect(result).not.toContain("md2pdf-tikz-placeholder");
     });
+
+    /** `String.prototype.replace` が置換パターンとして解釈する文字列を並べたもの。 */
+    const dollarPatterns = "price $& and $$5 and $` and $'";
+
+    it.each([
+      {
+        name: "成功時の SVG",
+        code: sampleTikzCode,
+        status: 200,
+        json: { status: "success", svg: `<svg><text>${dollarPatterns}</text></svg>` },
+        expected: [`<svg><text>${dollarPatterns}</text></svg>`],
+      },
+      {
+        name: "エラー表示",
+        code: "\\node at (0,0) {$$a$$ and $&$};",
+        status: 500,
+        json: { status: "error", message: "$& $$ $` $'" },
+        expected: [
+          "Remote TikZ rendering failed (500): $&amp; $$ $` $&#039;",
+          "\\node at (0,0) {$$a$$ and $&amp;$};",
+        ],
+      },
+    ])("$name の $ を置換パターンとして解釈しない。", async ({ code, status, json, expected }) => {
+      vi.mocked(requestUrl).mockResolvedValueOnce({
+        status,
+        headers: {},
+        arrayBuffer: new ArrayBuffer(0),
+        text: "",
+        json,
+      });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      /** プレースホルダーの前後に別の要素を持つ入力 HTML。 */
+      const inputHtml = `<p>Before</p><div class="md2pdf-tikz-placeholder" data-code="${encodeURIComponent(code)}"></div><p>After</p>`;
+
+      /** 置換完了後の HTML。 */
+      const result = await processTikzPlaceholders(inputHtml, {
+        preferLocalOnDesktop: false,
+      });
+
+      for (const text of expected) {
+        expect(result).toContain(text);
+      }
+      expect(result.startsWith("<p>Before</p><div")).toBe(true);
+      expect(result.endsWith("</div><p>After</p>")).toBe(true);
+      expect(result).not.toContain("md2pdf-tikz-placeholder");
+    });
   });
 
   describe("MarkdownCompiler 統合テスト", () => {

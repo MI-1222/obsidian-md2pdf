@@ -1,8 +1,13 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import mermaid from "mermaid";
 import { MarkdownCompiler } from "@/compiler";
-import { renderMermaidToSvg } from "@/compiler/renderers/mermaid";
+import { processMermaidPlaceholders, renderMermaidToSvg } from "@/compiler/renderers/mermaid";
 
 describe("Mermaid Renderer", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("Flowchart (graph TD) をインプロセスで SVG 文字列に変換する。", async () => {
     const code = `
 graph TD
@@ -93,6 +98,41 @@ flowchart LR
     expect(html).toContain("ステップ A");
     expect(html).toContain("ステップ B");
     expect(html).not.toContain('class="md2pdf-mermaid-placeholder"');
+  });
+
+  /** `String.prototype.replace` が置換パターンとして解釈する文字列を並べたもの。 */
+  const dollarPatterns = "price $& and $$5 and $` and $'";
+
+  it.each([
+    {
+      name: "成功時の SVG",
+      code: "graph TD\n  A --> B",
+      mockRender: () =>
+        vi.spyOn(mermaid, "render").mockResolvedValueOnce({
+          svg: `<svg><text>${dollarPatterns}</text></svg>`,
+          diagramType: "flowchart",
+        }),
+      expected: [`<svg><text>${dollarPatterns}</text></svg>`],
+    },
+    {
+      name: "エラー表示",
+      code: "graph TD\n  A[$$a$$ and $&$]",
+      mockRender: () => vi.spyOn(mermaid, "render").mockRejectedValueOnce(new Error("$& $$ $` $'")),
+      expected: ["Mermaid Syntax Error: $&amp; $$ $` $&#039;", "A[$$a$$ and $&amp;$]"],
+    },
+  ])("$name の $ を置換パターンとして解釈しない。", async ({ code, mockRender, expected }) => {
+    mockRender();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const inputHtml = `<p>Before</p><div class="md2pdf-mermaid-placeholder" data-code="${encodeURIComponent(code)}"></div><p>After</p>`;
+    const result = await processMermaidPlaceholders(inputHtml);
+
+    for (const text of expected) {
+      expect(result).toContain(text);
+    }
+    expect(result.startsWith("<p>Before</p><div")).toBe(true);
+    expect(result.endsWith("</div><p>After</p>")).toBe(true);
+    expect(result).not.toContain("md2pdf-mermaid-placeholder");
   });
 
   it("Mermaid テーマ設定 (dark) を指定してレンダリングできる。", async () => {
