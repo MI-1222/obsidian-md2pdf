@@ -32,9 +32,12 @@ interface StateBlockLike {
   bMarks: number[];
   eMarks: number[];
   tShift: number[];
+  sCount: number[];
   blkIndent: number;
   line: number;
   posMax: number;
+  md: MarkdownItInstance;
+  isEmpty: (line: number) => boolean;
   push: (type: string, tag: string, nesting: number) => TokenLike;
   getLines: (begin: number, end: number, indent: number, keepLastLF: boolean) => string;
 }
@@ -150,7 +153,85 @@ function mathInline(state: StateInlineLike, silent: boolean): boolean {
 }
 
 /**
+ * 数式の開きと同じ行から、閉じの `$$` を探す。エスケープした `$` は区切りとみなさない。
+ *
+ * @param text - 開きの `$$` より後ろの文字列。
+ * @returns 閉じの位置。無ければ `-1`。
+ */
+function findBlockClose(text: string): number {
+  /** エスケープした文字、または区切り。 */
+  const token = /\\[\s\S]|\$\$/g;
+
+  for (let found = token.exec(text); found; found = token.exec(text)) {
+    if (found[0] === "$$") {
+      return found.index;
+    }
+  }
+
+  return -1;
+}
+
+/**
+ * 閉じの `$$` と同じ行の残りの文字列を、段落として解析する。
+ *
+ * @param state - ブロック状態。
+ * @param line - 対象の行インデックス。
+ * @param end - 終了行インデックス。
+ * @param textStart - 残りの文字列の開始位置。
+ */
+function parseTrailingText(
+  state: StateBlockLike,
+  line: number,
+  end: number,
+  textStart: number
+): void {
+  /** ブロック規則の一覧。末尾は段落の規則。 */
+  const rules = state.md.block.ruler.getRules("");
+  const originalStart = state.bMarks[line];
+  const originalShift = state.tShift[line];
+
+  // 行の開始位置を一時的にずらし、残りの文字列から段落を始める。
+  state.bMarks[line] = textStart;
+  state.tShift[line] = 0;
+  rules[rules.length - 1](state as any, line, end, false);
+  state.bMarks[line] = originalStart;
+  state.tShift[line] = originalShift;
+}
+
+/**
+ * 字下げの浅い行が、数式の前の箇条書きや引用を抜けて次のブロックを始めるかを判定する。
+ * 直前の行から続く行は、段落と同じ条件で扱う。
+ *
+ * @param state - ブロック状態。
+ * @param line - 対象の行インデックス。
+ * @param end - 終了行インデックス。
+ * @returns 数式を打ち切る場合は `true`。
+ */
+function endsContainer(state: StateBlockLike, line: number, end: number): boolean {
+  if (state.isEmpty(line - 1)) {
+    return true;
+  }
+
+  // `$$` で始まる行は、次のブロックではなく閉じの候補とする。
+  if (state.src.startsWith("$$", state.bMarks[line] + state.tShift[line])) {
+    return false;
+  }
+
+  // 数式の中身は段落ではないため、前の行のインラインコードや `%%` を判定に持ち込まない。
+  const originalLine = state.line;
+  state.line = line;
+  const terminated = state.md.block.ruler
+    .getRules("paragraph")
+    .some((rule) => rule(state as any, line, end, true));
+  state.line = originalLine;
+
+  return terminated;
+}
+
+/**
  * ブロック数式構文 ($$...$$) のパースルール関数。
+ * 開きと同じ行に閉じがあれば、後ろの文字は本文とする。
+ * 閉じが無ければ、Obsidian の表示に合わせて、文書や枠の終わりまでを数式とする。
  *
  * @param state - ブロック状態。
  * @param start - 開始行インデックス。
@@ -192,9 +273,16 @@ function mathBlock(state: StateBlockLike, start: number, end: number, silent: bo
   let lastLine = "";
   /** 次の行。 */
   let next = start;
+  /** 閉じと同じ行の、残りの文字列の開始位置。無ければ `-1`。 */
+  let trailingStart = -1;
 
-  if (firstLine.trim().slice(-2) === "$$") {
-    firstLine = firstLine.trim().slice(0, -2);
+  /** 開始行の中の閉じの位置。 */
+  const close = findBlockClose(firstLine);
+  if (close !== -1) {
+    if (firstLine.slice(close + 2).trim()) {
+      trailingStart = pos + close + 2;
+    }
+    firstLine = firstLine.slice(0, close).trim();
     found = true;
   }
 
@@ -207,7 +295,7 @@ function mathBlock(state: StateBlockLike, start: number, end: number, silent: bo
     pos = state.bMarks[next] + state.tShift[next];
     max = state.eMarks[next];
 
-    if (pos < max && state.tShift[next] < state.blkIndent) {
+    if (pos < max && state.sCount[next] < state.blkIndent && endsContainer(state, next, end)) {
       break;
     }
 
@@ -219,7 +307,8 @@ function mathBlock(state: StateBlockLike, start: number, end: number, silent: bo
     }
   }
 
-  state.line = next + 1;
+  // 閉じが無い場合の `next` は数式の外の行のため、読み飛ばさない。
+  state.line = found ? next + 1 : next;
 
   /** トークン生成。 */
   const token = state.push("math_block", "math", 0);
@@ -230,6 +319,12 @@ function mathBlock(state: StateBlockLike, start: number, end: number, silent: bo
     (lastLine && lastLine.trim() ? lastLine : "");
   token.map = [start, state.line];
   token.markup = "$$";
+
+  if (trailingStart !== -1) {
+    // 段落の中断の判定は、段落の開始行を `state.line` から読む。
+    state.line = start;
+    parseTrailingText(state, start, end, trailingStart);
+  }
 
   return true;
 }

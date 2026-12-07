@@ -12,7 +12,10 @@ const hostMathJax = vi.hoisted(() => {
   return { host, preLoaded };
 });
 
+import MarkdownIt from "markdown-it";
 import { MarkdownCompiler } from "@/compiler";
+import { mathPlugin } from "@/compiler/plugins/math";
+import { obsidianCommentPlugin } from "@/compiler/plugins/comment";
 
 /** 描画された数式の SVG の開きタグを数える。 */
 function countMathSvg(html: string): number {
@@ -250,5 +253,161 @@ describe("数式の描画", () => {
 
     expect(hostMathJax.preLoaded).toEqual([]);
     expect((globalThis as { MathJax?: unknown }).MathJax).toBe(hostMathJax.host);
+  });
+});
+
+/** 数式ブロックのトークンの内容を、出現順に取り出す。 */
+function mathBlockContents(input: string): string[] {
+  const md = new MarkdownIt();
+  obsidianCommentPlugin(md);
+  mathPlugin(md);
+  return md
+    .parse(input, {})
+    .filter((token) => token.type === "math_block")
+    .map((token) => token.content.trim());
+}
+
+describe("数式ブロックの閉じと同じ行の本文", () => {
+  it("閉じの後ろの句点を本文にし、後ろの段落と見出しを数式に取り込まない。", () => {
+    const html = new MarkdownCompiler().render("$$a$$。\n\n本文の段落。\n\n## 見出し");
+
+    expect(mathBlockContents("$$a$$。\n\n本文の段落。\n\n## 見出し")).toEqual(["a"]);
+    expect(countMathSvg(html)).toBe(1);
+    expect(html).toContain("<p>。</p>");
+    expect(html).toContain("<p>本文の段落。</p>");
+    expect(html).toContain('<h2 id="見出し">見出し</h2>');
+  });
+
+  it("閉じの後ろの文字と次の行を、1 つの段落にする。", () => {
+    const html = new MarkdownCompiler().render("$$a$$ は式。\n次の行");
+
+    expect(html).toContain("<p>は式。\n次の行</p>");
+  });
+
+  it("同じ行の 2 組目の区切りは、1 組目の数式に含めない。", () => {
+    const html = new MarkdownCompiler().render("$$a$$ と $$b$$");
+
+    expect(mathBlockContents("$$a$$ と $$b$$")).toEqual(["a"]);
+    expect(html).toContain("<p>と $$b$$</p>");
+  });
+
+  it("後ろの数式ブロックの区切りの対応がずれない。", () => {
+    const input = "$$a$$。\n\n$$\nb\n$$\n\n本文";
+
+    expect(mathBlockContents(input)).toEqual(["a", "b"]);
+    expect(new MarkdownCompiler().render(input)).toContain("<p>本文</p>");
+  });
+
+  it("閉じの後ろの段落は、次の行の数式ブロックで終わる。", () => {
+    expect(mathBlockContents("$$a$$。\n$$\nb\n$$")).toEqual(["a", "b"]);
+  });
+
+  it("閉じの後ろから続くインラインコードの中の区切りは、数式にしない。", () => {
+    const input = "$$a$$ `\n$$x$$\n`";
+
+    expect(mathBlockContents(input)).toEqual(["a"]);
+    expect(new MarkdownCompiler().render(input)).toContain("<code>$$x$$</code>");
+  });
+
+  it("閉じの後ろの行内の数式を描画する。", () => {
+    const html = new MarkdownCompiler().render("$$a$$ と $b$");
+
+    expect(countMathSvg(html)).toBe(2);
+    expect(html).not.toContain("$");
+  });
+
+  it("エスケープしたドル記号の直後の区切りで閉じる。", () => {
+    expect(mathBlockContents("$$a\\$$$。")).toEqual(["a\\$"]);
+    expect(new MarkdownCompiler().render("$$a\\$$$。")).toContain("<p>。</p>");
+  });
+
+  it.each([
+    { name: "箇条書き", input: "- $$a$$。\n\n本文", tag: "li" },
+    { name: "引用", input: "> $$a$$。\n\n本文", tag: "blockquote" },
+  ])("$name の中でも、閉じの後ろの文字を同じ枠の中に残す。", ({ input, tag }) => {
+    const html = new MarkdownCompiler().render(input);
+
+    expect(html.indexOf("。")).toBeGreaterThan(html.indexOf("</mjx-container>"));
+    expect(html.indexOf("。")).toBeLessThan(html.indexOf(`</${tag}>`));
+    expect(html).toContain("<p>本文</p>");
+  });
+});
+
+describe("閉じの無い数式ブロック", () => {
+  // Obsidian の閲覧ビューと同じく、末尾までを数式にする。
+  it.each([
+    { name: "閉じ忘れ", input: "$$\nx\n\n本文", content: "x\n\n本文" },
+    {
+      name: "閉じの行の後ろに文字がある場合",
+      input: "$$\nx\n$$ 後ろ\n\n本文",
+      content: "x\n$$ 後ろ\n\n本文",
+    },
+  ])("$name は、末尾までを数式にする。", ({ input, content }) => {
+    expect(mathBlockContents(input)).toEqual([content]);
+  });
+
+  it.each([
+    { name: "箇条書き", input: "- $$\n  x\n字下げなしの行" },
+    { name: "引用", input: "> $$\n> x\n字下げなしの行" },
+  ])("$name の続きの行を、数式に含める。", ({ input }) => {
+    expect(mathBlockContents(input)).toEqual(["x\n字下げなしの行"]);
+  });
+
+  it.each([
+    { name: "箇条書き", input: "- $$\n  x\n\n区切りの段落。" },
+    { name: "引用", input: "> $$\n> x\n字下げなしの行\n\n区切りの段落。" },
+  ])("$name の外の、空行の後の段落を残す。", ({ input }) => {
+    expect(mathBlockContents(input).join()).not.toContain("区切りの段落。");
+    expect(new MarkdownCompiler().render(input)).toContain("<p>区切りの段落。</p>");
+  });
+
+  it("後ろの数式ブロックの開きは、閉じ忘れた数式の閉じになる。", () => {
+    const input = "$$\nx\n\n間の段落。\n\n$$\ny\n$$\n\n末尾の段落。";
+
+    expect(mathBlockContents(input)).toEqual(["x\n\n間の段落。", "末尾の段落。"]);
+    expect(new MarkdownCompiler().render(input)).toContain("<p>y</p>");
+  });
+
+  it.each([
+    { name: "バッククォート", tex: "`a", rest: "秘密`" },
+    { name: "コメントの区切り", tex: "a %%", rest: "秘密" },
+  ])("数式の中の $name は、後ろの %% コメントの判定に影響しない。", ({ tex, rest }) => {
+    const input = `- $$\n  ${tex}\n%%\n${rest}\n%%\n\n本文`;
+
+    expect(mathBlockContents(input)).toEqual([tex]);
+    expect(new MarkdownCompiler().render(input)).toContain("<p>本文</p>");
+  });
+
+  it.each([
+    { name: "次の項目", line: "- 次の項目" },
+    { name: "見出し", line: "## 次の項目" },
+  ])("箇条書きの後ろの$nameを、数式に取り込まない。", ({ line }) => {
+    const input = `- $$\n  x\n${line}`;
+
+    expect(mathBlockContents(input)).toEqual(["x"]);
+    expect(new MarkdownCompiler().render(input)).toContain("次の項目");
+  });
+
+  it("区切りで終わる次の項目を、前の項目の閉じにしない。", () => {
+    expect(mathBlockContents("- $$\n  x\n- $$y$$")).toEqual(["x", "y"]);
+  });
+
+  it.each([
+    { name: "字下げの無い閉じ", input: "- $$\nx\n$$\n\n本文", content: "x" },
+    {
+      name: "タブで入れ子にした項目",
+      input: "- a\n\t- $$\n\t  x\n\t  $$\n\n本文",
+      content: "x",
+    },
+    {
+      name: "タブで入れ子にした項目の空行を含む数式",
+      input: "- a\n\t- $$\n\t  x\n\n\t  y\n\t  $$\n\n本文",
+      content: "x\n\n\t  y",
+    },
+  ])("$nameでも、数式を閉じて後ろの本文を残す。", ({ input, content }) => {
+    expect(mathBlockContents(input).map((value) => value.replace(/\n[\t ]+/g, "\n"))).toEqual([
+      content.replace(/\n[\t ]+/g, "\n"),
+    ]);
+    expect(new MarkdownCompiler().render(input)).toContain("<p>本文</p>");
   });
 });
