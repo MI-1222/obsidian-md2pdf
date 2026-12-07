@@ -5,6 +5,7 @@ import markdownItCheckbox from "markdown-it-checkbox";
 import markdownItContainer from "markdown-it-container";
 import markdownItNamedHeaders from "markdown-it-named-headers";
 import { mathPlugin } from "./plugins/math";
+import { plantUmlBlockPlugin } from "./plugins/plantuml";
 
 import type { MarkdownCompilerOptions } from "./types";
 
@@ -92,7 +93,7 @@ export function resolveIncludes(
 }
 
 import { processMermaidPlaceholders } from "./renderers/mermaid";
-import { processPlantUmlBlocks, renderPlantUmlToHtml } from "./renderers/plantuml";
+import { renderPlantUmlToHtml } from "./renderers/plantuml";
 import { processTikzPlaceholders } from "./renderers/tikz";
 
 /** markdown-it コアエンジンおよび各種拡張プラグインを統合した Markdown コンパイラクラス。 */
@@ -129,6 +130,7 @@ export class MarkdownCompiler {
    * - 見出しアンカー ID (Named Headers)
    * - カスタムコンテナ (::: warning 等)
    * - Mermaid / PlantUML / TikZ フェンスブロックのレンダリング。
+   * - フェンスの外の `@startuml` 〜 `@enduml` のレンダリング (PlantUML)。
    *
    * @param options - コンパイラオプション。
    * @returns 初期化された MarkdownIt インスタンス。
@@ -144,6 +146,7 @@ export class MarkdownCompiler {
     });
 
     md.use(mathPlugin);
+    md.use(plantUmlBlockPlugin, options.plantuml);
 
     if (markdownItGithubAlerts) {
       md.use(markdownItGithubAlerts);
@@ -219,8 +222,6 @@ export class MarkdownCompiler {
     if (activeOptions.fileReader) {
       processedMd = resolveIncludes(processedMd, activeOptions.fileReader);
     }
-
-    processedMd = processPlantUmlBlocks(processedMd, activeOptions.plantuml);
 
     if (overrideOptions) {
       /** 上書きオプション用の一時的 markdown-it インスタンス。 */
