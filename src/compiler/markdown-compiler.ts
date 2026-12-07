@@ -53,7 +53,7 @@ export function defaultSlugify(text: string): string {
  * `m` フラグを付けず、`^` と `$` を文書の先頭と末尾に限る。
  */
 const FRONTMATTER_RE =
-  /^﻿?---[ \t]*(?:\r\n|\r|\n)((?:[\s\S]*?(?:\r\n|\r|\n))??)---[ \t]*(?:\r\n|\r|\n|$)/;
+  /^\uFEFF?---[ \t]*(?:\r\n|\r|\n)((?:[\s\S]*?(?:\r\n|\r|\n))??)---[ \t]*(?:\r\n|\r|\n|$)/;
 
 /**
  * YAML の最上位のキーで始まる行 (引用符で囲んだキーと、そのままのキー)、
