@@ -17,6 +17,38 @@ describe("CSS Builder & HTML Document Generator", () => {
       expect(css).toContain(".hljs");
     });
 
+    it.each(["info", "warning", "tip", "details"])(
+      "カスタムコンテナ %s の枠と背景色が含まれる。",
+      (name) => {
+        /** 生成された CSS 文字列。 */
+        const css = buildThemeCss();
+
+        expect(css).toMatch(
+          new RegExp(
+            `\\.md2pdf-container\\.${name} \\{[^}]*border-color:[^}]*background-color:[^}]*\\}`
+          )
+        );
+      }
+    );
+
+    it("カスタムコンテナに共通の枠線と、太字の題名が含まれる。", () => {
+      /** 生成された CSS 文字列。 */
+      const css = buildThemeCss();
+
+      expect(css).toMatch(/div\.md2pdf-container \{[^}]*border: 1px solid/);
+      expect(css).toMatch(/p\.md2pdf-container-title \{[^}]*font-weight: 700/);
+    });
+
+    it.each([
+      { name: "info", color: "#0969da" },
+      { name: "tip", color: "#1a7f37" },
+      { name: "warning", color: "#9a6700" },
+    ])("カスタムコンテナ $name の題名に色が付く。", ({ name, color }) => {
+      expect(buildThemeCss()).toContain(
+        `.md2pdf-container.${name} > p.md2pdf-container-title {\n  color: ${color};`
+      );
+    });
+
     it("theme: 'github-dark' 指定時にダークモードスタイルが適用される。", () => {
       /** 生成された CSS 文字列。 */
       const css = buildThemeCss({ theme: "github-dark" });

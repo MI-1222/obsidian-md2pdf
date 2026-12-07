@@ -2,9 +2,11 @@ import MarkdownIt from "markdown-it";
 import hljs from "highlight.js";
 import markdownItGithubAlerts from "markdown-it-github-alerts";
 import markdownItCheckbox from "markdown-it-checkbox";
-import markdownItContainer from "markdown-it-container";
-import markdownItNamedHeaders from "markdown-it-named-headers";
+import { obsidianCommentPlugin } from "./plugins/comment";
+import { containerPlugin } from "./plugins/container";
+import { headingIdPlugin } from "./plugins/heading-id";
 import { mathPlugin } from "./plugins/math";
+import { plantUmlBlockPlugin } from "./plugins/plantuml";
 
 import type { MarkdownCompilerOptions } from "./types";
 
@@ -45,6 +47,62 @@ export function defaultSlugify(text: string): string {
       /[^\w\-\u3000-\u303f\u3040-\u309f\u30a0-\u30ff\uff00-\uff9f\u4e00-\u9faf\u3400-\u4dbf]+/g,
       ""
     );
+}
+
+/**
+ * 文書の先頭の `---` の行で挟まれた範囲に一致する正規表現。1 番目のグループは挟まれた中身。
+ * `m` フラグを付けず、`^` と `$` を文書の先頭と末尾に限る。
+ */
+const FRONTMATTER_RE =
+  /^\uFEFF?---[ \t]*(?:\r\n|\r|\n)((?:[\s\S]*?(?:\r\n|\r|\n))??)---[ \t]*(?:\r\n|\r|\n|$)/;
+
+/**
+ * YAML の最上位のキーで始まる行 (引用符で囲んだキーと、そのままのキー)、
+ * または JSON 形式の開き括弧で始まる行に一致する正規表現。
+ * キーのコロンは、直後が空白か行末のものに限る。
+ * 箇条書き、引用、強調など、Markdown の記号で始まる行には一致しない。
+ */
+const YAML_KEY_LINE_RE =
+  /^(?:\{|(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]*:(?:[ \t]|$)|(?![-?][ \t])[^\s#"'[\]{}&*!|>%@`](?:(?![ \t]#).)*?:(?:[ \t]|$))/;
+
+/**
+ * `---` の行で挟まれた中身が、プロパティの定義かを判定する。
+ * 空行だけの場合と、空行とコメントを除いた最初の行がキーで始まる場合を定義とみなす。
+ * コメントだけの中身は、Markdown の見出しと区別できないため定義とみなさない。
+ *
+ * @param body - 区切り行を除いた中身。
+ * @returns プロパティの定義とみなす場合は `true`。
+ */
+function isPropertiesBlock(body: string): boolean {
+  /** 中身の行のうち、空行でないもの。 */
+  const lines = body.split(/\r\n|\r|\n/).filter((line) => line.trim() !== "");
+  if (lines.length === 0) {
+    return true;
+  }
+
+  /** コメントでない最初の行。 */
+  const firstLine = lines.find((line) => !line.trimStart().startsWith("#"));
+  return firstLine !== undefined && YAML_KEY_LINE_RE.test(firstLine);
+}
+
+/**
+ * 文書の先頭の frontmatter (`---` の行で挟まれた YAML) を取り除く。
+ *
+ * 1 行目が `---` で、後続に閉じの `---` の行があり、中身が空か `キー: 値` の形で
+ * 始まる場合だけを frontmatter とみなす。それ以外は、水平線で挟んだ本文として残す。
+ * 区切り行は末尾の空白とタブを許し、先頭の BOM は無視する。
+ * 最初のキーより後の YAML の妥当性は検査しない。
+ *
+ * @param markdown - 入力 Markdown テキスト。
+ * @returns frontmatter を除いた Markdown テキスト。frontmatter が無い場合は入力のまま。
+ */
+export function stripFrontmatter(markdown: string): string {
+  /** 先頭の `---` で挟まれた範囲の一致結果。 */
+  const match = FRONTMATTER_RE.exec(markdown);
+  if (!match || !isPropertiesBlock(match[1])) {
+    return markdown;
+  }
+  return markdown.slice(match[0].length);
 }
 
 /**
@@ -92,7 +150,7 @@ export function resolveIncludes(
 }
 
 import { processMermaidPlaceholders } from "./renderers/mermaid";
-import { processPlantUmlBlocks, renderPlantUmlToHtml } from "./renderers/plantuml";
+import { renderPlantUmlToHtml } from "./renderers/plantuml";
 import { processTikzPlaceholders } from "./renderers/tikz";
 
 /** markdown-it コアエンジンおよび各種拡張プラグインを統合した Markdown コンパイラクラス。 */
@@ -112,7 +170,7 @@ export class MarkdownCompiler {
     this.options = {
       html: true,
       linkify: true,
-      typographer: true,
+      typographer: false,
       breaks: false,
       ...options,
     };
@@ -125,10 +183,12 @@ export class MarkdownCompiler {
    *
    * - 数式レンダリングプラグイン (MathJax3)
    * - GitHub スタイルアラート (> [!NOTE] 等)
+   * - Obsidian の `%%` コメントの除去。
    * - タスクリスト / チェックボックス (- [ ] / - [x])
-   * - 見出しアンカー ID (Named Headers)
-   * - カスタムコンテナ (::: warning 等)
+   * - 文書の中で重複しない見出しアンカー ID。
+   * - 題名付きのカスタムコンテナ (::: warning 等)
    * - Mermaid / PlantUML / TikZ フェンスブロックのレンダリング。
+   * - フェンスの外の `@startuml` 〜 `@enduml` のレンダリング (PlantUML)。
    *
    * @param options - コンパイラオプション。
    * @returns 初期化された MarkdownIt インスタンス。
@@ -138,33 +198,28 @@ export class MarkdownCompiler {
     const md = new MarkdownIt({
       html: options.html ?? true,
       linkify: options.linkify ?? true,
-      typographer: options.typographer ?? true,
+      typographer: options.typographer ?? false,
       breaks: options.breaks ?? false,
       highlight: highlightCode,
     });
 
     md.use(mathPlugin);
+    md.use(plantUmlBlockPlugin, options.plantuml);
 
     if (markdownItGithubAlerts) {
       md.use(markdownItGithubAlerts);
     }
+    // GitHub Alerts の題名より先に処理するため、アラートのプラグインより後に登録する。
+    md.use(obsidianCommentPlugin);
 
     if (markdownItCheckbox) {
       md.use(markdownItCheckbox);
     }
 
-    if (markdownItNamedHeaders) {
-      md.use(markdownItNamedHeaders, {
-        slugify: defaultSlugify,
-      });
-    }
+    // チェックボックスの記号を除いた見出しから `id` を作るため、チェックボックスより後に登録する。
+    md.use(headingIdPlugin, defaultSlugify);
 
-    if (markdownItContainer) {
-      md.use(markdownItContainer, "warning");
-      md.use(markdownItContainer, "info");
-      md.use(markdownItContainer, "tip");
-      md.use(markdownItContainer, "details");
-    }
+    md.use(containerPlugin);
 
     /** デフォルトのフェンスレンダラー関数。 */
     const defaultFence = md.renderer.rules.fence?.bind(md.renderer.rules);
@@ -205,6 +260,7 @@ export class MarkdownCompiler {
   /**
    * Markdown 文字列を同期的に HTML 文字列にレンダリングする。
    * (Mermaid や TikZ 等の非同期要素はプレースホルダーのまま出力される)。
+   * 文書の先頭の frontmatter と、`%%` コメントは出力しない。
    *
    * @param markdown - 入力 Markdown テキスト。
    * @param overrideOptions - レンダリング時の一時的な上書きオプション (任意)。
@@ -215,12 +271,10 @@ export class MarkdownCompiler {
     const activeOptions = overrideOptions ? { ...this.options, ...overrideOptions } : this.options;
 
     /** 処理中 Markdown 文字列。 */
-    let processedMd = markdown;
+    let processedMd = stripFrontmatter(markdown);
     if (activeOptions.fileReader) {
       processedMd = resolveIncludes(processedMd, activeOptions.fileReader);
     }
-
-    processedMd = processPlantUmlBlocks(processedMd, activeOptions.plantuml);
 
     if (overrideOptions) {
       /** 上書きオプション用の一時的 markdown-it インスタンス。 */

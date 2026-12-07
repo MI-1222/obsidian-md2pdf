@@ -108,7 +108,8 @@ export async function processMermaidPlaceholders(
     const decodedCode = decodeURIComponent(encodedCode);
 
     const svgHtml = await renderMermaidToSvg(decodedCode, options);
-    resultHtml = resultHtml.replace(fullTag, svgHtml);
+    // 文字列を直接渡すと `$&` などが置換パターンになるため、関数で渡す。
+    resultHtml = resultHtml.replace(fullTag, () => svgHtml);
   }
 
   return resultHtml;

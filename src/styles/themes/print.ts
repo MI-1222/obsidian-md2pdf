@@ -48,6 +48,12 @@ export const BASE_PRINT_CSS = `
     widows: 3;
   }
 
+  /* コンテナの題名の直後での改ページを防止 */
+  .md2pdf-container-title {
+    break-after: avoid-page !important;
+    page-break-after: avoid !important;
+  }
+
   /* ブロック要素・ダイアグラムの途中改ページを防止 */
   pre,
   blockquote,
@@ -56,6 +62,7 @@ export const BASE_PRINT_CSS = `
   figure,
   .callout,
   .markdown-alert,
+  .md2pdf-container,
   .md2pdf-mermaid-container,
   .md2pdf-tikz-container,
   .md2pdf-plantuml-container {

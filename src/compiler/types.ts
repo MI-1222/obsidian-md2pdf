@@ -78,7 +78,8 @@ export interface MarkdownCompilerOptions {
 
   /**
    * 引用符やダッシュなどのタイポグラフィ整形を有効にするかどうか。
-   * @default true
+   * 有効にすると、`"`、`--`、`(c)` などが Obsidian の表示と異なる文字になる。
+   * @default false
    */
   typographer?: boolean;
 

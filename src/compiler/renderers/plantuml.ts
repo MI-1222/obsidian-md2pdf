@@ -50,21 +50,3 @@ export function renderPlantUmlToHtml(code: string, options: PlantUmlRenderOption
   const imageUrl = generatePlantUmlUrl(code, options);
   return `<div class="md2pdf-plantuml-container" align="center"><img src="${imageUrl}" alt="PlantUML Diagram" /></div>`;
 }
-
-/**
- * Markdown 文字列内に含まれる `@startuml` 〜 `@enduml` ブロックを検出し、HTML 画像要素に置換する。
- *
- * @param markdown - 入力 Markdown 文字列。
- * @param options - PlantUML レンダラー設定オプション。
- * @returns 置換後の Markdown 文字列。
- */
-export function processPlantUmlBlocks(
-  markdown: string,
-  options: PlantUmlRenderOptions = {}
-): string {
-  const plantumlRegex = /@startuml([\s\S]*?)@enduml/gi;
-
-  return markdown.replace(plantumlRegex, (match) => {
-    return `\n${renderPlantUmlToHtml(match, options)}\n`;
-  });
-}
