@@ -3,8 +3,8 @@ import hljs from "highlight.js";
 import markdownItGithubAlerts from "markdown-it-github-alerts";
 import markdownItCheckbox from "markdown-it-checkbox";
 import markdownItContainer from "markdown-it-container";
-import markdownItNamedHeaders from "markdown-it-named-headers";
 import { obsidianCommentPlugin } from "./plugins/comment";
+import { headingIdPlugin } from "./plugins/heading-id";
 import { mathPlugin } from "./plugins/math";
 import { plantUmlBlockPlugin } from "./plugins/plantuml";
 
@@ -185,7 +185,7 @@ export class MarkdownCompiler {
    * - GitHub スタイルアラート (> [!NOTE] 等)
    * - Obsidian の `%%` コメントの除去。
    * - タスクリスト / チェックボックス (- [ ] / - [x])
-   * - 見出しアンカー ID (Named Headers)
+   * - 文書の中で重複しない見出しアンカー ID。
    * - カスタムコンテナ (::: warning 等)
    * - Mermaid / PlantUML / TikZ フェンスブロックのレンダリング。
    * - フェンスの外の `@startuml` 〜 `@enduml` のレンダリング (PlantUML)。
@@ -216,11 +216,8 @@ export class MarkdownCompiler {
       md.use(markdownItCheckbox);
     }
 
-    if (markdownItNamedHeaders) {
-      md.use(markdownItNamedHeaders, {
-        slugify: defaultSlugify,
-      });
-    }
+    // チェックボックスの記号を除いた見出しから `id` を作るため、チェックボックスより後に登録する。
+    md.use(headingIdPlugin, defaultSlugify);
 
     if (markdownItContainer) {
       md.use(markdownItContainer, "warning");

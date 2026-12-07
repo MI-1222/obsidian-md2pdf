@@ -122,7 +122,7 @@ $$
     expect(html).toContain("警告エリアの内容です。");
   });
 
-  it("markdown-it-named-headers により見出しにアンカー ID が付与される。", () => {
+  it("見出しにアンカー ID が付与される。", () => {
     const md = `
 # はじめに
 ## 概要
@@ -132,6 +132,72 @@ $$
 
     expect(html).toContain('<h1 id="はじめに">');
     expect(html).toContain('<h2 id="概要">');
+  });
+
+  /** 見出しの `id` を、出現順に取り出す。 */
+  const headingIds = (html: string): string[] =>
+    [...html.matchAll(/<h[1-6] id="([^"]*)">/g)].map((match) => match[1]);
+
+  it.each([
+    {
+      name: "同じ見出しの 2 つ目以降",
+      markdown: "## Intro\n\n## Intro\n\n## Intro",
+      ids: ["intro", "intro-1", "intro-2"],
+    },
+    {
+      name: "レベルと入れ子が異なる同じ見出し",
+      markdown: "# 概要\n\n> ## 概要\n\n- ### 概要\n\n概要\n---",
+      ids: ["概要", "概要-1", "概要-2", "概要-3"],
+    },
+    {
+      name: "大文字と小文字だけが異なる見出し",
+      markdown: "## Intro\n\n## INTRO",
+      ids: ["intro", "intro-1"],
+    },
+    {
+      name: "連番と同じ名前の見出しが後にある場合",
+      markdown: "## Intro\n\n## Intro\n\n## Intro-1",
+      ids: ["intro", "intro-2", "intro-1"],
+    },
+    {
+      name: "連番と同じ名前の見出しが前にある場合",
+      markdown: "## Intro-1\n\n## Intro\n\n## Intro",
+      ids: ["intro-1", "intro", "intro-2"],
+    },
+    {
+      name: "連番を付けた見出しと同じ名前が重複する場合",
+      markdown: "## a\n\n## a\n\n## a-1\n\n## a-1",
+      ids: ["a", "a-2", "a-1", "a-1-1"],
+    },
+    {
+      name: "記号だけで id が空になる見出し",
+      markdown: "## 🎉\n\n## 🎉",
+      ids: ["", "-1"],
+    },
+  ])("$name にも、重複しない id が付く。", ({ markdown, ids }) => {
+    expect(headingIds(compiler.render(markdown))).toEqual(ids);
+  });
+
+  it("見出しの id の連番は、描画のたびに数え直す。", () => {
+    const md = "## Intro\n\n## Intro";
+
+    compiler.render(md);
+
+    expect(headingIds(compiler.render(md))).toEqual(["intro", "intro-1"]);
+  });
+
+  it.each([
+    { markdown: "## 日本語の見出し、その 2。", id: "日本語の見出し、その-2。" },
+    { markdown: "## C++ & Rust: 比較", id: "c--rust-比較" },
+    { markdown: "## `code` と **強調**", id: "code-と-強調" },
+    { markdown: "## [リンク](https://example.com) と ![代替](a.png)", id: "リンク-と-代替" },
+    { markdown: "## %%コメント%% 残る", id: "残る" },
+    { markdown: "## [ ] 未完了", id: "未完了" },
+    { markdown: "## <span>HTML</span> 見出し", id: "spanhtmlspan-見出し" },
+    { markdown: "## $a+b$ の数式", id: "ab-の数式" },
+    { markdown: "複数行の\n見出し\n---", id: "複数行の見出し" },
+  ])("見出し $markdown の id は $id になる。", ({ markdown, id }) => {
+    expect(headingIds(compiler.render(markdown))).toEqual([id]);
   });
 
   it("breaks オプションを有効にすると単一改行が <br> に変換される。", () => {
