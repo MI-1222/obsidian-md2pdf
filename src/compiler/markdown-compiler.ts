@@ -170,7 +170,7 @@ export class MarkdownCompiler {
     this.options = {
       html: true,
       linkify: true,
-      typographer: true,
+      typographer: false,
       breaks: false,
       ...options,
     };
@@ -198,7 +198,7 @@ export class MarkdownCompiler {
     const md = new MarkdownIt({
       html: options.html ?? true,
       linkify: options.linkify ?? true,
-      typographer: options.typographer ?? true,
+      typographer: options.typographer ?? false,
       breaks: options.breaks ?? false,
       highlight: highlightCode,
     });

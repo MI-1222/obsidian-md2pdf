@@ -166,6 +166,26 @@ $$
     expect(html).toContain("インクルードされたサブファイルの内容。");
   });
 
+  it.each([
+    { name: "既定の設定", options: {}, override: undefined },
+    { name: "render の上書きオプション", options: {}, override: { breaks: true } },
+    { name: "typographer が undefined", options: { typographer: undefined }, override: undefined },
+  ])("$name では、引用符、ダッシュ、(c) などを置き換えない。", ({ options, override }) => {
+    const input = `npm --save-exact "double" 'single' (c) (C) (r) (tm) +- ... a--b a -- b a---b ??????`;
+
+    const html = new MarkdownCompiler(options).render(input, override);
+
+    expect(html).toBe(
+      "<p>npm --save-exact &quot;double&quot; 'single' (c) (C) (r) (tm) +- ... a--b a -- b a---b ??????</p>\n"
+    );
+  });
+
+  it("typographer に true を指定すると置き換える。", () => {
+    const html = new MarkdownCompiler({ typographer: true }).render("a -- b (c)");
+
+    expect(html).toBe("<p>a – b ©</p>\n");
+  });
+
   it("文書の先頭の frontmatter を見出しや本文として出力しない。", () => {
     const html = compiler.render("---\ntitle: 秘密の題名\ntags: [a]\n---\n# 本文の見出し\n");
 
