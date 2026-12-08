@@ -30,7 +30,7 @@ describe("TikZ Hybrid Renderer", () => {
   const sampleTikzCode = `\\begin{tikzpicture}\n  \\draw (0,0) circle (1cm);\n\\end{tikzpicture}`;
 
   /** モック用ダミー SVG 文字列。 */
-  const mockSvg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>';
+  const mockSvg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"></circle></svg>';
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -168,6 +168,21 @@ describe("TikZ Hybrid Renderer", () => {
       expect(getTikzCacheSize()).toBe(0);
     });
 
+    it.each([
+      { name: "HTML のエラーページ", output: "<html><body>502 Bad Gateway</body></html>" },
+      { name: "サニタイズで全体が除かれる内容", output: '<img src="https://example.com/a.png">' },
+    ])("描画の結果が$nameの場合はエラー表示にし、キャッシュしない。", async ({ output }) => {
+      vi.spyOn(tikzEngine, "renderLocal").mockResolvedValue(output);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      /** SVG を含まない結果から作った HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode);
+
+      expect(html).toContain("md2pdf-tikz-error");
+      expect(html).toContain("missing &lt;svg&gt; element");
+      expect(getTikzCacheSize()).toBe(0);
+    });
+
     it("モバイル環境ではローカルを試行せず常にリモート API を呼び出す。", async () => {
       (AppPlatform as unknown as { isDesktop: () => boolean }).isDesktop = () => false;
       (AppPlatform as unknown as { isMobile: () => boolean }).isMobile = () => true;
@@ -200,14 +215,14 @@ describe("TikZ Hybrid Renderer", () => {
       /** ローカル実行スパイモック。 */
       const localSpy = vi
         .spyOn(tikzEngine, "renderLocal")
-        .mockResolvedValueOnce('<svg id="local-svg"><circle/></svg>');
+        .mockResolvedValueOnce('<svg id="local-svg"><circle></circle></svg>');
 
       /** ローカル実行結果 HTML。 */
       const html = await renderTikzToSvg(sampleTikzCode, {
         preferLocalOnDesktop: true,
       });
 
-      expect(html).toContain('<svg id="local-svg"><circle/></svg>');
+      expect(html).toContain('<svg id="local-svg"><circle></circle></svg>');
       expect(localSpy).toHaveBeenCalledWith(sampleTikzCode, expect.anything());
       expect(requestUrl).not.toHaveBeenCalled();
     });
@@ -305,7 +320,8 @@ describe("TikZ Hybrid Renderer", () => {
         code: sampleTikzCode,
         status: 200,
         json: { status: "success", svg: `<svg><text>${dollarPatterns}</text></svg>` },
-        expected: [`<svg><text>${dollarPatterns}</text></svg>`],
+        // SVG はサニタイズで書き直されるため、`&` は実体参照になる。
+        expected: [`<svg><text>${dollarPatterns.replace("&", "&amp;")}</text></svg>`],
       },
       {
         name: "エラー表示",

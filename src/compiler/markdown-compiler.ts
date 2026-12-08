@@ -7,6 +7,7 @@ import { containerPlugin } from "./plugins/container";
 import { headingIdPlugin } from "./plugins/heading-id";
 import { mathPlugin } from "./plugins/math";
 import { plantUmlBlockPlugin } from "./plugins/plantuml";
+import { sanitizeNoteHtml } from "./sanitize";
 
 import type { MarkdownCompilerOptions } from "./types";
 
@@ -261,6 +262,7 @@ export class MarkdownCompiler {
    * Markdown 文字列を同期的に HTML 文字列にレンダリングする。
    * (Mermaid や TikZ 等の非同期要素はプレースホルダーのまま出力される)。
    * 文書の先頭の frontmatter と、`%%` コメントは出力しない。
+   * ノート内のスクリプトとイベント属性などは、`sanitizeNoteHtml` で除く。
    *
    * @param markdown - 入力 Markdown テキスト。
    * @param overrideOptions - レンダリング時の一時的な上書きオプション (任意)。
@@ -276,12 +278,9 @@ export class MarkdownCompiler {
       processedMd = resolveIncludes(processedMd, activeOptions.fileReader);
     }
 
-    if (overrideOptions) {
-      /** 上書きオプション用の一時的 markdown-it インスタンス。 */
-      const tempMd = this.createMarkdownItInstance(activeOptions);
-      return tempMd.render(processedMd);
-    }
-    return this.md.render(processedMd);
+    /** 変換に使う markdown-it インスタンス。上書きオプションがある場合は一時的に作る。 */
+    const md = overrideOptions ? this.createMarkdownItInstance(activeOptions) : this.md;
+    return sanitizeNoteHtml(md.render(processedMd));
   }
 
   /**
@@ -305,6 +304,7 @@ export class MarkdownCompiler {
 
   /**
    * 内部の markdown-it インスタンスへの直接参照を取得する (高度なカスタマイズ用)。
+   * このインスタンスの出力はサニタイズしないため、書き出しには `render` か `renderAsync` を使う。
    *
    * @returns MarkdownIt インスタンス。
    */

@@ -52,6 +52,12 @@ describe("Desktop PDF Exporter (Electron printToPDF)", () => {
     let loadUrlSpy = vi.fn();
     /** モック executeJavaScript 呼び出しスパイ。 */
     let executeJsSpy = vi.fn();
+    /** モック executeJavaScriptInIsolatedWorld 呼び出しスパイ。 */
+    let executeIsolatedJsSpy = vi.fn();
+    /** BrowserWindow コンストラクタに渡されたオプション。 */
+    let constructorOptions: unknown[] = [];
+    /** 読み込みから出力までに起きた出来事の順序。 */
+    let events: string[] = [];
     /** モック printToPDF 呼び出しスパイ。 */
     let printToPdfSpy = vi.fn();
 
@@ -60,11 +66,16 @@ describe("Desktop PDF Exporter (Electron printToPDF)", () => {
 
     /** モック BrowserWindow クラス。 */
     class MockBrowserWindow implements ElectronBrowserWindowLike {
+      constructor(options?: unknown) {
+        constructorOptions.push(options);
+      }
+
       webContents = {
         once: vi.fn((event: string, listener: Function) => {
           listeners[event] = listener;
         }),
-        executeJavaScript: executeJsSpy.mockResolvedValue(true),
+        executeJavaScript: executeJsSpy,
+        executeJavaScriptInIsolatedWorld: executeIsolatedJsSpy,
         printToPDF: printToPdfSpy.mockResolvedValue(dummyPdfBytes),
       };
 
@@ -72,6 +83,7 @@ describe("Desktop PDF Exporter (Electron printToPDF)", () => {
         /** did-finish-load を非同期にトリガー。 */
         setTimeout(() => {
           if (listeners["did-finish-load"]) {
+            events.push("did-finish-load");
             listeners["did-finish-load"]();
           }
         }, 10);
@@ -85,7 +97,11 @@ describe("Desktop PDF Exporter (Electron printToPDF)", () => {
       listeners = {};
       destroySpy = vi.fn();
       loadUrlSpy = vi.fn();
-      executeJsSpy = vi.fn().mockResolvedValue(true);
+      // JavaScript を無効にしたウィンドウでは、ページ本体のワールドでの実行は失敗する。
+      executeJsSpy = vi.fn().mockRejectedValue(new Error("Script failed to execute"));
+      executeIsolatedJsSpy = vi.fn().mockResolvedValue(true);
+      constructorOptions = [];
+      events = [];
       printToPdfSpy = vi.fn().mockResolvedValue(dummyPdfBytes);
     });
 
@@ -97,10 +113,62 @@ describe("Desktop PDF Exporter (Electron printToPDF)", () => {
         expect(pdfData).toBeInstanceOf(Uint8Array);
         expect(pdfData.length).toBe(5);
         expect(loadUrlSpy).toHaveBeenCalled();
-        expect(executeJsSpy).toHaveBeenCalledWith("document.fonts.ready.then(() => true)");
         expect(printToPdfSpy).toHaveBeenCalled();
         expect(destroySpy).toHaveBeenCalled();
       });
+    });
+
+    it("PDF 用のウィンドウは JavaScript を無効にし、sandbox を有効にして作成。", async () => {
+      await generateDesktopPdf("<p>secure</p>", { renderDelayMs: 0 }, MockBrowserWindow);
+
+      expect(constructorOptions).toEqual([
+        {
+          show: false,
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            javascript: false,
+            sandbox: true,
+          },
+        },
+      ]);
+    });
+
+    it("読み込みの完了後にフォントを隔離ワールドで待ってから PDF を出力。", async () => {
+      /** フォントの待機を完了させる関数。 */
+      let finishFontWait: () => void = () => {};
+      executeIsolatedJsSpy.mockImplementation(() => {
+        events.push("font-wait");
+        return new Promise<void>((resolve) => {
+          finishFontWait = resolve;
+        });
+      });
+
+      /** PDF 生成の完了プロミス。 */
+      const result = generateDesktopPdf("<p>fonts</p>", { renderDelayMs: 0 }, MockBrowserWindow);
+      await vi.waitFor(() => expect(executeIsolatedJsSpy).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // 読み込み前の空のページを待っても、ノートのフォントを待ったことにならない。
+      expect(events).toEqual(["did-finish-load", "font-wait"]);
+      expect(printToPdfSpy).not.toHaveBeenCalled();
+
+      finishFontWait();
+      await result;
+
+      // 隔離ワールドの ID は、ページ本体 (0) と contextIsolation 用 (999) を避ける。
+      const [worldId, scripts] = executeIsolatedJsSpy.mock.calls[0];
+      expect(worldId).toBeGreaterThan(999);
+      expect(scripts).toEqual([{ code: "document.fonts.ready.then(() => true)" }]);
+      expect(executeJsSpy).not.toHaveBeenCalled();
+      expect(printToPdfSpy).toHaveBeenCalled();
+    });
+
+    it("フォントの待機に失敗しても PDF の生成に成功。", async () => {
+      executeIsolatedJsSpy.mockRejectedValue(new Error("Script failed to execute"));
+
+      await expect(
+        generateDesktopPdf("<p>fonts</p>", { renderDelayMs: 0 }, MockBrowserWindow)
+      ).resolves.toBeInstanceOf(Uint8Array);
     });
 
     it("did-fail-load イベント発生時にエラーを投げ、リソースを破棄する。", async () => {
