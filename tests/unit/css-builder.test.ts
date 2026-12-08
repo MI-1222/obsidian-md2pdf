@@ -4,6 +4,7 @@ import {
   generateHtmlDocument,
   escapeCssForStyle,
 } from "../../src/styles/css-builder";
+import { createMathRenderer } from "../../src/compiler/renderers/math";
 
 describe("CSS Builder & HTML Document Generator", () => {
   describe("buildThemeCss", () => {
@@ -97,6 +98,97 @@ describe("CSS Builder & HTML Document Generator", () => {
 
       expect(css).toContain("User Custom CSS");
       expect(css).toContain(".my-custom-class { font-size: 20px; }");
+    });
+  });
+
+  describe("幅の広い数式", () => {
+    /** 入れ子の `@media` の中を含む、すべてのスタイル規則を出現順に集める。 */
+    function styleRules(rules: CSSRuleList): CSSStyleRule[] {
+      return Array.from(rules).flatMap((rule) => {
+        if ("media" in rule) {
+          return styleRules((rule as CSSMediaRule).cssRules);
+        }
+        // jsdom は `@page` も `selectorText` を持つ規則にするため、`@` で始まる規則を除く。
+        return "selectorText" in rule && !rule.cssText.startsWith("@")
+          ? [rule as CSSStyleRule]
+          : [];
+      });
+    }
+
+    /** 単純なセレクターの詳細度。ID、クラス・属性・擬似クラス、要素の順に重い。 */
+    function specificity(selector: string): number {
+      const weighted = /(#[\w-]+)|(\[[^\]]*\]|\.[\w-]+|:[\w-]+)/g;
+      const found = Array.from(selector.matchAll(weighted));
+      const types = selector.replace(weighted, "").match(/[a-z][\w-]*/gi) ?? [];
+      return found.reduce((sum, [, id]) => sum + (id ? 10000 : 100), types.length);
+    }
+
+    /**
+     * 描画した数式の SVG に、文書の CSS から最終的に適用される宣言を求める。
+     * 画面と印刷の両方の規則を対象にし、`!important`、詳細度、出現順の順で優先する。
+     */
+    function declarationsFor(tex: string, display: boolean, wrap = (math: string) => math) {
+      const style = document.createElement("style");
+      style.textContent = buildThemeCss();
+      const host = document.createElement("div");
+      host.innerHTML = wrap(createMathRenderer()(tex, display));
+      document.head.appendChild(style);
+      document.body.appendChild(host);
+
+      const svg = host.querySelector("mjx-container > svg")!;
+      const applied: Record<string, string> = {};
+      const priorities: Record<string, number> = {};
+      for (const rule of styleRules(style.sheet!.cssRules)) {
+        const matched = rule.selectorText
+          .split(",")
+          .map((selector) => selector.trim())
+          .filter((selector) => !selector.includes("::") && svg.matches(selector));
+        if (matched.length === 0) {
+          continue;
+        }
+        for (const name of ["max-width", "min-width", "height"]) {
+          const value = rule.style.getPropertyValue(name);
+          const important = rule.style.getPropertyPriority(name) ? 1000000 : 0;
+          const priority = important + Math.max(...matched.map(specificity));
+          if (value && priority >= (priorities[name] ?? 0)) {
+            applied[name] = value;
+            priorities[name] = priority;
+          }
+        }
+      }
+
+      style.remove();
+      host.remove();
+      return applied;
+    }
+
+    /** 数式を表のセルに入れる。 */
+    const inCell = (math: string) => `<table><tbody><tr><td>${math}</td></tr></tbody></table>`;
+
+    it.each([
+      { name: "行内", display: false },
+      { name: "別行立て", display: true },
+    ])("$name の数式は、縦横比を保って本文の幅まで縮める。", ({ display }) => {
+      expect(declarationsFor("a+b", display)).toMatchObject({
+        "max-width": "100%",
+        height: "auto",
+      });
+    });
+
+    it.each([
+      { name: "本文", wrap: undefined },
+      { name: "表の中", wrap: inCell },
+    ])("$nameの幅がほぼ 0 の数式は、最小の幅で高さを引き伸ばさない。", ({ wrap }) => {
+      expect(declarationsFor("\\mathstrut", false, wrap)["min-width"]).toMatch(/^0(px)?$/);
+    });
+
+    it("viewBox の無い \\tag の数式は、高さと幅を変えない。", () => {
+      // `min-width: 1px` は MathJax の CSS の指定。
+      expect(declarationsFor("a+b \\tag{1}", true)).toEqual({ "min-width": "1px" });
+    });
+
+    it("表の中の数式は、列の幅に合わせて縮めない。", () => {
+      expect(declarationsFor("a+b", false, inCell)["max-width"]).toBe("none");
     });
   });
 

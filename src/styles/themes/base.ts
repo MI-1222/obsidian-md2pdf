@@ -263,6 +263,22 @@ span.md2pdf-math-error {
   background-color: rgba(248, 81, 73, 0.1);
 }
 
+/*
+ * 本文より幅の広い数式は、縦横比を保って縮める。行内の数式は改行できないため、次の行へ送ってから縮める。
+ * \\tag を持つ数式の SVG は viewBox が無く、height: auto で高さが崩れるため、対象にしない。
+ * min-width は MathJax の CSS の 1px を打ち消す。幅がほぼ 0 の数式は、1px に広げると高さも拡大される。
+ */
+mjx-container[jax="SVG"] > svg[viewBox] {
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+}
+
+/* 表の中で縮めると、列の幅の配分によって、収まる数式まで小さくなる。 */
+table mjx-container[jax="SVG"] > svg[viewBox] {
+  max-width: none;
+}
+
 /* 10. 画像 */
 body img {
   max-width: 100%;
