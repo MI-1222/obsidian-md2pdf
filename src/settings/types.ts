@@ -8,7 +8,7 @@ export interface TikzSettings {
   useRemoteOnMobile: boolean;
   /** PC 環境でローカル実行に失敗した場合にリモートサーバーへフォールバックするかどうか。 */
   fallbackToRemoteOnPc: boolean;
-  /** サーバー通信のタイムアウト時間 (ミリ秒)。 */
+  /** TeX のコンパイルの制限時間 (ミリ秒)。 */
   timeoutMs: number;
 }
 

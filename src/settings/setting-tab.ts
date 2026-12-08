@@ -1,7 +1,9 @@
-import { type App, Notice, PluginSettingTab, Setting, requestUrl } from "obsidian";
+import { type App, Notice, PluginSettingTab, Setting } from "obsidian";
 import {
   TIKZ_SERVER_UNSET_MESSAGE,
+  TIKZ_TIMEOUT_MAX_MS,
   buildTikzRequestHeaders,
+  requestTikzServer,
   resolveTikzServerUrl,
 } from "../compiler/renderers/tikz";
 import type Md2PdfPlugin from "../main";
@@ -118,16 +120,18 @@ export class Md2PdfSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("リクエストタイムアウト (ミリ秒)")
-      .setDesc("TikZ コンパイルリクエストのタイムアウト時間。")
+      .setName("コンパイルの制限時間 (ミリ秒)")
+      .setDesc(
+        "TeX のコンパイルの制限時間。上限は 15000 です。サーバーの応答は、この時間に 5000 ミリ秒を足した時点で打ち切ります。"
+      )
       .addText((text) =>
         text
-          .setPlaceholder("30000")
+          .setPlaceholder("10000")
           .setValue(String(this.plugin.settings.tikz.timeoutMs))
           .onChange(async (value) => {
             const parsed = Number.parseInt(value, 10);
             if (!Number.isNaN(parsed) && parsed > 0) {
-              this.plugin.settings.tikz.timeoutMs = parsed;
+              this.plugin.settings.tikz.timeoutMs = Math.min(parsed, TIKZ_TIMEOUT_MAX_MS);
               await this.plugin.saveSettings();
             }
           })
@@ -426,7 +430,7 @@ export class Md2PdfSettingTab extends PluginSettingTab {
     button.setButtonText("テスト中...");
 
     try {
-      const health = await requestUrl({
+      const health = await requestTikzServer({
         url: `${serverUrl}/health`,
         method: "GET",
         throw: false,
@@ -444,7 +448,7 @@ export class Md2PdfSettingTab extends PluginSettingTab {
         code: CONNECTION_TEST_TIKZ_CODE,
         format: "svg",
       };
-      const render = await requestUrl({
+      const render = await requestTikzServer({
         url: `${serverUrl}/api/v1/render/tikz`,
         method: "POST",
         headers: buildTikzRequestHeaders(this.plugin.settings.tikz.apiKey),

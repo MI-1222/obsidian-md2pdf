@@ -1,4 +1,4 @@
-import { requestUrl } from "obsidian";
+import { requestUrl, type RequestUrlParam, type RequestUrlResponse } from "obsidian";
 import { AppPlatform } from "../../utils/platform";
 import { sanitizeSvg } from "../sanitize";
 import type { TikzRenderOptions } from "../types";
@@ -7,6 +7,18 @@ import type { components } from "../../types/tikz-api";
 /** TikZ レンダリングサーバーの URL が無いことを利用者に伝える文。 */
 export const TIKZ_SERVER_UNSET_MESSAGE =
   "TikZ サーバーが未設定です。プラグインの設定でサーバー URL を入力してください。";
+
+/** tex-tikz-server が `timeout_ms` に受け付ける下限 (ミリ秒)。 */
+const TIKZ_TIMEOUT_MIN_MS = 1000;
+
+/** tex-tikz-server が `timeout_ms` に受け付ける上限 (ミリ秒)。 */
+export const TIKZ_TIMEOUT_MAX_MS = 15000;
+
+/** `timeout_ms` の指定が無い場合の値 (ミリ秒)。tex-tikz-server の API の既定値と同じ。 */
+const TIKZ_TIMEOUT_DEFAULT_MS = 10000;
+
+/** 応答を待つ上限を決めるときに、コンパイルの制限時間へ足す通信の余裕 (ミリ秒)。 */
+const TIKZ_RESPONSE_MARGIN_MS = 5000;
 
 /** macOS で TeX のコマンドと、TeX が呼び出す外部コマンドが置かれる標準のディレクトリ。 */
 const MACOS_TEX_DIRECTORIES = ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"];
@@ -88,12 +100,59 @@ export function buildTikzRequestHeaders(apiKey?: string): Record<string, string>
 }
 
 /**
+ * 設定された制限時間を、サーバーに送る `timeout_ms` の範囲に収める。
+ *
+ * @param timeoutMs - 設定された制限時間 (ミリ秒)。
+ * @returns 範囲内の整数。指定が無いか有限の数でない場合は既定値。
+ */
+function clampTikzTimeout(timeoutMs?: number): number {
+  if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) {
+    return TIKZ_TIMEOUT_DEFAULT_MS;
+  }
+
+  return Math.min(TIKZ_TIMEOUT_MAX_MS, Math.max(TIKZ_TIMEOUT_MIN_MS, Math.trunc(timeoutMs)));
+}
+
+/**
+ * tex-tikz-server へ要求を送り、応答を待つ時間に上限を設ける。
+ * `requestUrl` にはタイムアウトの指定も中断の手段も無いため、上限を超えたら結果を待たずに失敗にする。
+ * 送った要求は取り消されず、後から届いた応答は捨てる。
+ *
+ * @param request - `requestUrl` に渡す要求。
+ * @param compileTimeoutMs - サーバーに許すコンパイルの制限時間 (ミリ秒)。通信の余裕を足した時間だけ待つ。
+ * @returns サーバーの応答。
+ * @throws 上限までに応答が無い場合と、通信に失敗した場合。
+ */
+export async function requestTikzServer(
+  request: RequestUrlParam,
+  compileTimeoutMs: number = TIKZ_TIMEOUT_DEFAULT_MS
+): Promise<RequestUrlResponse> {
+  /** 応答を待つ上限 (ミリ秒)。 */
+  const waitMs = compileTimeoutMs + TIKZ_RESPONSE_MARGIN_MS;
+  /** 打ち切りのタイマー。 */
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** 上限を超えると失敗する Promise。 */
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`TikZ サーバーから応答がありません (${waitMs}ms で打ち切り)`));
+    }, waitMs);
+  });
+
+  try {
+    return await Promise.race([requestUrl(request), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * リモートの tex-tikz-server API を呼び出して TikZ を SVG に変換する。
  *
  * @param code - TikZ コード。
  * @param options - レンダラー設定オプション。
  * @returns 生成された SVG 文字列。
- * @throws サーバー URL が無い場合 (要求は送らない) と、サーバーが描画に失敗した場合。
+ * @throws サーバー URL が無い場合 (要求は送らない)、応答が無く打ち切った場合、
+ * サーバーが描画に失敗した場合。
  */
 export async function renderTikzRemote(
   code: string,
@@ -106,8 +165,8 @@ export async function renderTikzRemote(
   }
   /** レンダリング API エンドポイント。 */
   const endpoint = `${serverUrl}/api/v1/render/tikz`;
-  /** リクエストタイムアウト時間 (ms)。 */
-  const timeoutMs = options.timeoutMs ?? 10000;
+  /** サーバーに送るコンパイルの制限時間 (ミリ秒)。 */
+  const timeoutMs = clampTikzTimeout(options.timeoutMs);
 
   /** API リクエストボディ。 */
   const requestBody: components["schemas"]["RenderTikzRequest"] = {
@@ -118,13 +177,16 @@ export async function renderTikzRemote(
   };
 
   /** HTTP レスポンス。 */
-  const response = await requestUrl({
-    url: endpoint,
-    method: "POST",
-    headers: buildTikzRequestHeaders(options.apiKey),
-    body: JSON.stringify(requestBody),
-    throw: false,
-  });
+  const response = await requestTikzServer(
+    {
+      url: endpoint,
+      method: "POST",
+      headers: buildTikzRequestHeaders(options.apiKey),
+      body: JSON.stringify(requestBody),
+      throw: false,
+    },
+    timeoutMs
+  );
 
   if (response.status === 200) {
     const data = response.json as components["schemas"]["RenderTikzResponse"];

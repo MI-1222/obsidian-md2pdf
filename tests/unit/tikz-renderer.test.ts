@@ -223,6 +223,125 @@ describe("TikZ Hybrid Renderer", () => {
     });
   });
 
+  describe("コンパイルの制限時間と応答待ち", () => {
+    /** 応答を待つテストで使うサーバー URL。 */
+    const serverUrl = "https://tikz.example.com";
+
+    /** 成功の応答。 */
+    const successResponse = {
+      status: 200,
+      headers: {},
+      arrayBuffer: new ArrayBuffer(0),
+      text: "",
+      json: { status: "success", svg: mockSvg },
+    };
+
+    /** 応答を返さない要求を 1 回分だけ用意する。 */
+    function mockNoResponse(): void {
+      vi.mocked(requestUrl).mockReturnValueOnce(
+        new Promise(() => {}) as ReturnType<typeof requestUrl>
+      );
+    }
+
+    /**
+     * Promise の状態を、待たずに調べられる形にする。
+     *
+     * @param promise - 対象の Promise。
+     * @returns 現在の状態。未完了は `pending`、成功は `resolved`、失敗はエラーの文。
+     */
+    function track(promise: Promise<unknown>): { state: string } {
+      /** 現在の状態。 */
+      const result = { state: "pending" };
+      promise.then(
+        () => (result.state = "resolved"),
+        (error: Error) => (result.state = error.message)
+      );
+      return result;
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      { name: "指定なし", timeoutMs: undefined, expected: 10000 },
+      { name: "数値でない値", timeoutMs: Number.NaN, expected: 10000 },
+      { name: "下限未満", timeoutMs: 999, expected: 1000 },
+      { name: "下限", timeoutMs: 1000, expected: 1000 },
+      { name: "範囲内の小数", timeoutMs: 5000.5, expected: 5000 },
+      { name: "上限", timeoutMs: 15000, expected: 15000 },
+      { name: "上限超過", timeoutMs: 15001, expected: 15000 },
+      { name: "以前の既定値", timeoutMs: 30000, expected: 15000 },
+    ])("$nameは timeout_ms を $expected にして送る。", async ({ timeoutMs, expected }) => {
+      vi.mocked(requestUrl).mockResolvedValueOnce(successResponse);
+
+      await renderTikzRemote(sampleTikzCode, { serverUrl, timeoutMs });
+
+      /** 送った要求の本文。 */
+      const { body } = vi.mocked(requestUrl).mock.calls[0][0] as { body: string };
+      expect(JSON.parse(body).timeout_ms).toBe(expected);
+    });
+
+    it.each([
+      { name: "指定なし", timeoutMs: undefined, waitMs: 15000 },
+      { name: "範囲内", timeoutMs: 2000, waitMs: 7000 },
+      { name: "上限超過", timeoutMs: 30000, waitMs: 20000 },
+    ])(
+      "制限時間が$nameなら、応答の無い要求を $waitMs ms で打ち切る。",
+      async ({ timeoutMs, waitMs }) => {
+        vi.useFakeTimers();
+        mockNoResponse();
+
+        /** 描画の状態。 */
+        const result = track(renderTikzRemote(sampleTikzCode, { serverUrl, timeoutMs }));
+
+        await vi.advanceTimersByTimeAsync(waitMs - 1);
+        expect(result.state).toBe("pending");
+        await vi.advanceTimersByTimeAsync(1);
+        expect(result.state).toBe(`TikZ サーバーから応答がありません (${waitMs}ms で打ち切り)`);
+      }
+    );
+
+    it("打ち切った場合はエラー表示にし、キャッシュしない。", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mockNoResponse();
+
+      /** 描画の結果 HTML を受け取る Promise。 */
+      const rendering = renderTikzToSvg(sampleTikzCode, {
+        preferLocalOnDesktop: false,
+        serverUrl,
+      });
+      /** 描画の状態。 */
+      const result = track(rendering);
+      await vi.advanceTimersByTimeAsync(15000);
+
+      expect(result.state).toBe("resolved");
+      await expect(rendering).resolves.toContain("TikZ サーバーから応答がありません");
+      await expect(rendering).resolves.toContain("md2pdf-tikz-error");
+      expect(getTikzCacheSize()).toBe(0);
+    });
+
+    it.each([
+      { name: "応答があった", respond: () => Promise.resolve(successResponse), state: "resolved" },
+      {
+        name: "通信に失敗した",
+        respond: () => Promise.reject(new Error("net::ERR_FAILED")),
+        state: "net::ERR_FAILED",
+      },
+    ])("$name場合は、打ち切りのタイマーを残さない。", async ({ respond, state }) => {
+      vi.useFakeTimers();
+      vi.mocked(requestUrl).mockReturnValueOnce(respond() as ReturnType<typeof requestUrl>);
+
+      /** 描画の状態。 */
+      const result = track(renderTikzRemote(sampleTikzCode, { serverUrl }));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(result.state).toBe(state);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
   describe("サーバー URL が未設定の場合", () => {
     /** URL が無いとみなす設定値。 */
     const blankUrls = [

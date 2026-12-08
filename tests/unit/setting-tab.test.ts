@@ -83,6 +83,26 @@ describe("Md2PdfSettingTab", () => {
     expect(passwordInputs.length).toBeGreaterThanOrEqual(3);
   });
 
+  it.each([
+    { input: "12000", expected: 12000 },
+    { input: "15000", expected: 15000 },
+    { input: "15001", expected: 15000 },
+    { input: "30000", expected: 15000 },
+  ])("コンパイルの制限時間に $input を入力すると $expected を保存する。", ({ input, expected }) => {
+    vi.spyOn(plugin, "saveSettings").mockResolvedValue();
+    plugin.settings.tikz.timeoutMs = 12345;
+    settingTab.display();
+
+    const timeoutInput = Array.from(settingTab.containerEl.querySelectorAll("input")).find(
+      (element) => element.value === "12345"
+    );
+    expect(timeoutInput).toBeDefined();
+    timeoutInput!.value = input;
+    timeoutInput!.dispatchEvent(new Event("input"));
+
+    expect(plugin.settings.tikz.timeoutMs).toBe(expected);
+  });
+
   describe("testTikzServerConnection", () => {
     it.each([
       { name: "空文字", serverUrl: "" },
@@ -212,6 +232,77 @@ describe("Md2PdfSettingTab", () => {
       expect(Notice).toHaveBeenCalledWith("TikZ サーバー接続失敗: ステータスコード 500。");
       expect(buttonMock.setDisabled).toHaveBeenLastCalledWith(false);
       expect(buttonMock.setButtonText).toHaveBeenLastCalledWith("接続テストを実行");
+    });
+
+    it.each([
+      { name: "疎通の確認", responses: [] },
+      {
+        name: "テスト描画",
+        responses: [createResponse(200, { status: "ok", version: "0.0.2" })],
+      },
+    ])("$nameに応答が無ければ打ち切り、失敗を通知する。", async ({ responses }) => {
+      vi.useFakeTimers();
+      try {
+        plugin.settings.tikz.serverUrl = "https://tikz.example.com";
+        // 設定の制限時間は、接続テストの待ち時間に影響しない。
+        plugin.settings.tikz.timeoutMs = 1000;
+        const buttonMock = {
+          setDisabled: vi.fn(),
+          setButtonText: vi.fn(),
+        };
+        for (const response of responses) {
+          vi.mocked(requestUrl).mockResolvedValueOnce(response);
+        }
+        vi.mocked(requestUrl).mockReturnValueOnce(
+          new Promise(() => {}) as ReturnType<typeof requestUrl>
+        );
+
+        void settingTab.testTikzServerConnection(buttonMock);
+
+        await vi.advanceTimersByTimeAsync(14999);
+        expect(Notice).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+
+        expect(Notice).toHaveBeenCalledWith(
+          "TikZ サーバー接続失敗: TikZ サーバーから応答がありません (15000ms で打ち切り)。"
+        );
+        expect(buttonMock.setDisabled).toHaveBeenLastCalledWith(false);
+        expect(buttonMock.setButtonText).toHaveBeenLastCalledWith("接続テストを実行");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("打ち切りの時間は、要求ごとに数える。", async () => {
+      vi.useFakeTimers();
+      try {
+        plugin.settings.tikz.serverUrl = "https://tikz.example.com";
+        const buttonMock = {
+          setDisabled: vi.fn(),
+          setButtonText: vi.fn(),
+        };
+        // 疎通の確認は 10000 ms 後に応答し、テスト描画は応答しない。
+        vi.mocked(requestUrl)
+          .mockReturnValueOnce(
+            new Promise((resolve) =>
+              setTimeout(() => resolve(createResponse(200, { status: "ok" })), 10000)
+            ) as ReturnType<typeof requestUrl>
+          )
+          .mockReturnValueOnce(new Promise(() => {}) as ReturnType<typeof requestUrl>);
+
+        void settingTab.testTikzServerConnection(buttonMock);
+
+        await vi.advanceTimersByTimeAsync(10000 + 14999);
+        expect(requestUrl).toHaveBeenCalledTimes(2);
+        expect(Notice).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+
+        expect(Notice).toHaveBeenCalledWith(
+          "TikZ サーバー接続失敗: TikZ サーバーから応答がありません (15000ms で打ち切り)。"
+        );
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("通信例外 (ネットワークエラー等) が発生した場合は例外メッセージの Notice を表示する。", async () => {
