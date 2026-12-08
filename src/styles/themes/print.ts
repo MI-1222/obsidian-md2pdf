@@ -1,4 +1,34 @@
-import type { PdfLayoutSettings } from "../../settings/types";
+import type { PdfLayoutSettings, PdfMarginSettings, PdfPaperFormat } from "../../settings/types";
+
+/**
+ * 用紙ごとの CSS のキーワードと、縦向きでの短辺と長辺。
+ * CSS の `size` に `Tabloid` は無く、書くと宣言ごと無視されるため、同じ寸法の `ledger` を使う。
+ */
+const PAPER_SIZES: Record<PdfPaperFormat, { keyword: string; short: string; long: string }> = {
+  A4: { keyword: "A4", short: "210mm", long: "297mm" },
+  A3: { keyword: "A3", short: "297mm", long: "420mm" },
+  Letter: { keyword: "Letter", short: "8.5in", long: "11in" },
+  Legal: { keyword: "Legal", short: "8.5in", long: "14in" },
+  Tabloid: { keyword: "ledger", short: "11in", long: "17in" },
+};
+
+/** 縮めた Mermaid の図と同じページに、直前の見出し (2 つ続く場合を含む) を置くための高さ。 */
+const MERMAID_HEADING_ALLOWANCE = "45mm";
+
+/**
+ * 未指定の余白を既定値の 15mm で補う。
+ *
+ * @param margin - 余白設定。
+ * @returns 四方すべてが指定された余白。
+ */
+function resolveMargin(margin?: Partial<PdfMarginSettings>): PdfMarginSettings {
+  return {
+    top: margin?.top || "15mm",
+    right: margin?.right || "15mm",
+    bottom: margin?.bottom || "15mm",
+    left: margin?.left || "15mm",
+  };
+}
 
 /**
  * 印刷時共通の @media print スタイル定義。
@@ -100,8 +130,12 @@ export const BASE_PRINT_CSS = `
     widows: 2;
   }
 
-  /* ダイアグラムおよび画像の紙面はみ出し防止 */
-  .md2pdf-mermaid-container svg,
+  /*
+   * ダイアグラムおよび画像の紙面はみ出し防止。
+   * Mermaid の SVG は width="100%" と、本来の幅を表すインラインの max-width を持つため、対象にしない。
+   * ここで max-width を上書きすると、小さな図が本文の幅まで拡大される。
+   * useMaxWidth を無効にした図はこの 2 つを持たず、ベース CSS の max-width: 100% で縮む。
+   */
   .md2pdf-tikz-container svg,
   .md2pdf-plantuml-container img,
   body img {
@@ -124,30 +158,46 @@ export function buildPageRule(layoutSettings?: Partial<PdfLayoutSettings>): stri
   /** ページの向き。 */
   const orientation = layoutSettings?.orientation || "portrait";
   /** 余白設定。 */
-  const margin = layoutSettings?.margin || {
-    top: "15mm",
-    right: "15mm",
-    bottom: "15mm",
-    left: "15mm",
-  };
+  const margin = resolveMargin(layoutSettings?.margin);
 
-  /** 上部余白。 */
-  const topMargin = margin.top || "15mm";
-  /** 右部余白。 */
-  const rightMargin = margin.right || "15mm";
-  /** 下部余白。 */
-  const bottomMargin = margin.bottom || "15mm";
-  /** 左部余白。 */
-  const leftMargin = margin.left || "15mm";
+  /** CSS の用紙サイズのキーワード。未知の用紙は設定値のまま出力する。 */
+  const keyword = PAPER_SIZES[format]?.keyword ?? format;
 
   return `@page {
-  size: ${format} ${orientation};
-  margin: ${topMargin} ${rightMargin} ${bottomMargin} ${leftMargin};
+  size: ${keyword} ${orientation};
+  margin: ${margin.top} ${margin.right} ${margin.bottom} ${margin.left};
 }`;
 }
 
 /**
- * 印刷用 CSS (静的 `@media print` スタイルおよび動的 `@page` ルール) を統合して生成する。
+ * ページより高い Mermaid の図を、1 ページに収まる大きさへ縮める CSS 規則を生成する。
+ * 高さの上限は、用紙の高さから上下の余白と、直前の見出しを同じページに置くための余裕を引いた値。
+ *
+ * @param layoutSettings - PDF レイアウト設定。省略した項目は `@page` ルールと同じ既定値。
+ * @returns `@media print` の CSS 文字列。
+ */
+export function buildMermaidHeightRule(layoutSettings?: Partial<PdfLayoutSettings>): string {
+  /** 用紙の寸法。未知の用紙は A4 とみなす。 */
+  const paper = PAPER_SIZES[layoutSettings?.format || "A4"] ?? PAPER_SIZES.A4;
+  /** 向きを反映した用紙の高さ。 */
+  const paperHeight = layoutSettings?.orientation === "landscape" ? paper.short : paper.long;
+  /** 余白設定。 */
+  const margin = resolveMargin(layoutSettings?.margin);
+  // `calc` の中の単位の無い 0 (`0.0`、`-0` なども含む) は無効になるため、単位を補う。
+  const [top, bottom] = [margin.top, margin.bottom].map((value) => {
+    const length = value.trim() || "15mm";
+    return /^[+-]?(?:0+(?:\.0*)?|\.0+)$/.test(length) ? "0mm" : length;
+  });
+
+  return `@media print {
+  .md2pdf-mermaid-container svg {
+    max-height: calc(${paperHeight} - ${top} - ${bottom} - ${MERMAID_HEADING_ALLOWANCE});
+  }
+}`;
+}
+
+/**
+ * 印刷用 CSS (静的 `@media print` スタイル、動的 `@page` ルールと図の高さの上限) を統合して生成する。
  *
  * @param layoutSettings - PDF レイアウト設定。
  * @returns 統合された印刷用 CSS 文字列。
@@ -155,5 +205,7 @@ export function buildPageRule(layoutSettings?: Partial<PdfLayoutSettings>): stri
 export function buildPrintCss(layoutSettings?: Partial<PdfLayoutSettings>): string {
   /** 動的に構築された `@page` ルール文字列。 */
   const pageRule = buildPageRule(layoutSettings);
-  return `${pageRule}\n${BASE_PRINT_CSS}`.trim();
+  /** 用紙に合わせた Mermaid の図の高さの上限。 */
+  const mermaidHeightRule = buildMermaidHeightRule(layoutSettings);
+  return `${pageRule}\n${BASE_PRINT_CSS}\n${mermaidHeightRule}`.trim();
 }
