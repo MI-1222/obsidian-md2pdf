@@ -8,6 +8,10 @@ import type { components } from "../../types/tikz-api";
 export const TIKZ_SERVER_UNSET_MESSAGE =
   "TikZ サーバーが未設定です。プラグインの設定でサーバー URL を入力してください。";
 
+/** モバイルでのリモート描画が設定で無効なため、TikZ を描けないことを利用者に伝える文。 */
+const TIKZ_MOBILE_REMOTE_DISABLED_MESSAGE =
+  "モバイル環境でのリモート描画が無効です。プラグインの設定で「モバイル環境でリモートサーバーを使用」を有効にしてください。";
+
 /** tex-tikz-server が `timeout_ms` に受け付ける下限 (ミリ秒)。 */
 const TIKZ_TIMEOUT_MIN_MS = 1000;
 
@@ -347,6 +351,8 @@ export const tikzEngine = {
 
 /**
  * TikZ コードを SVG に変換する（キャッシュ・プラットフォーム判定・ハイブリッドフォールバック対応）。
+ * デスクトップ以外で `useRemoteOnMobile` が false の場合は、要求を送らずにエラー表示を返す。
+ * 描画済みの図があっても、キャッシュからは返さない。
  * 得られた SVG は、`sanitizeSvg` でサニタイズしてから返す。
  * サニタイズの結果に `<svg>` 要素が無い場合は、エラー表示を返し、キャッシュしない。
  *
@@ -358,16 +364,19 @@ export async function renderTikzToSvg(
   code: string,
   options: TikzRenderOptions = {}
 ): Promise<string> {
+  /** デスクトップ環境フラグ。 */
+  const isDesktop = AppPlatform.isDesktop();
+  /** 設定でモバイルのリモート描画が無効かどうか。 */
+  const remoteDisabled = !isDesktop && options.useRemoteOnMobile === false;
+
   /** キャッシュ参照キー。 */
   const cacheKey = createCacheKey(code, options.preamble);
-  /** キャッシュ済み SVG。 */
-  const cachedSvg = tikzCache.get(cacheKey);
+  /** キャッシュ済み SVG。無効の場合は、描画済みの図も返さない。 */
+  const cachedSvg = remoteDisabled ? undefined : tikzCache.get(cacheKey);
   if (cachedSvg) {
     return cachedSvg;
   }
 
-  /** デスクトップ環境フラグ。 */
-  const isDesktop = AppPlatform.isDesktop();
   /** デスクトップでローカル実行を優先するかどうかのフラグ。 */
   const preferLocal = options.preferLocalOnDesktop ?? true;
   /** ローカル失敗時にリモートへフォールバックするかどうかのフラグ。 */
@@ -390,6 +399,9 @@ export async function renderTikzToSvg(
           throw localError;
         }
       }
+    } else if (remoteDisabled) {
+      // ローカルの TeX が無い環境では、リモートが無効なら描く手段が無い。
+      throw new Error(TIKZ_MOBILE_REMOTE_DISABLED_MESSAGE);
     } else {
       svg = await tikzEngine.renderRemote(code, options);
     }

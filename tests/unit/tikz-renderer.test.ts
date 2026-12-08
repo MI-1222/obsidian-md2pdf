@@ -449,33 +449,110 @@ describe("TikZ Hybrid Renderer", () => {
       expect(getTikzCacheSize()).toBe(0);
     });
 
-    it("モバイル環境ではローカルを試行せず常にリモート API を呼び出す。", async () => {
+    it.each([
+      { name: "未指定", useRemoteOnMobile: undefined },
+      { name: "true", useRemoteOnMobile: true },
+    ])(
+      "モバイル環境で useRemoteOnMobile が$nameなら、ローカルを試行せずリモート API を呼び出す。",
+      async ({ useRemoteOnMobile }) => {
+        (AppPlatform as unknown as { isDesktop: () => boolean }).isDesktop = () => false;
+        (AppPlatform as unknown as { isMobile: () => boolean }).isMobile = () => true;
+
+        vi.mocked(requestUrl).mockResolvedValueOnce({
+          status: 200,
+          headers: {},
+          arrayBuffer: new ArrayBuffer(0),
+          text: "",
+          json: {
+            status: "success",
+            svg: mockSvg,
+          },
+        });
+
+        /** モバイル環境でのレンダリング結果 HTML。 */
+        const html = await renderTikzToSvg(sampleTikzCode, {
+          useRemoteOnMobile,
+          serverUrl: "https://mobile-tikz.example.com",
+        });
+
+        expect(html).toContain(mockSvg);
+        expect(requestUrl).toHaveBeenCalledWith(
+          expect.objectContaining({
+            url: "https://mobile-tikz.example.com/api/v1/render/tikz",
+          })
+        );
+      }
+    );
+
+    it("モバイル環境で useRemoteOnMobile が false の場合は要求を送らず、無効のエラー表示にする。", async () => {
       (AppPlatform as unknown as { isDesktop: () => boolean }).isDesktop = () => false;
       (AppPlatform as unknown as { isMobile: () => boolean }).isMobile = () => true;
+      vi.spyOn(console, "error").mockImplementation(() => {});
 
+      /** リモート描画を無効にした場合の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, {
+        useRemoteOnMobile: false,
+        serverUrl: "https://mobile-tikz.example.com",
+      });
+
+      expect(requestUrl).not.toHaveBeenCalled();
+      expect(html).toContain("md2pdf-tikz-error");
+      expect(html).toContain("モバイル環境でのリモート描画が無効です。");
+      expect(html).toContain(sampleTikzCode);
+      expect(getTikzCacheSize()).toBe(0);
+    });
+
+    it("モバイル環境で useRemoteOnMobile を false にした後は、描画済みの図もエラー表示にする。", async () => {
+      (AppPlatform as unknown as { isDesktop: () => boolean }).isDesktop = () => false;
+      vi.spyOn(console, "error").mockImplementation(() => {});
       vi.mocked(requestUrl).mockResolvedValueOnce({
         status: 200,
         headers: {},
         arrayBuffer: new ArrayBuffer(0),
         text: "",
-        json: {
-          status: "success",
-          svg: mockSvg,
-        },
+        json: { status: "success", svg: mockSvg },
       });
+      /** 設定を切り替える前後で共通のオプション。 */
+      const options = { serverUrl: "https://mobile-tikz.example.com" };
+      await renderTikzToSvg(sampleTikzCode, { ...options, useRemoteOnMobile: true });
 
-      /** モバイル環境でのレンダリング結果 HTML。 */
-      const html = await renderTikzToSvg(sampleTikzCode, {
-        serverUrl: "https://mobile-tikz.example.com",
-      });
+      /** 設定を切った後の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, { ...options, useRemoteOnMobile: false });
 
-      expect(html).toContain(mockSvg);
-      expect(requestUrl).toHaveBeenCalledWith(
-        expect.objectContaining({
-          url: "https://mobile-tikz.example.com/api/v1/render/tikz",
-        })
-      );
+      expect(html).toContain("モバイル環境でのリモート描画が無効です。");
+      expect(html).not.toContain(mockSvg);
+      expect(requestUrl).toHaveBeenCalledTimes(1);
     });
+
+    it.each([
+      { name: "リモートを優先する", preferLocalOnDesktop: false },
+      { name: "ローカルの失敗でフォールバックする", preferLocalOnDesktop: true },
+    ])(
+      "デスクトップ環境で$name場合は、useRemoteOnMobile が false でもリモート API を呼び出す。",
+      async ({ preferLocalOnDesktop }) => {
+        vi.spyOn(tikzEngine, "renderLocal").mockRejectedValue(
+          new Error("uplatex command not found")
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        vi.mocked(requestUrl).mockResolvedValueOnce({
+          status: 200,
+          headers: {},
+          arrayBuffer: new ArrayBuffer(0),
+          text: "",
+          json: { status: "success", svg: mockSvg },
+        });
+
+        /** デスクトップでのリモート描画の結果 HTML。 */
+        const html = await renderTikzToSvg(sampleTikzCode, {
+          preferLocalOnDesktop,
+          useRemoteOnMobile: false,
+          serverUrl: "https://tikz.example.com",
+        });
+
+        expect(html).toContain(mockSvg);
+        expect(requestUrl).toHaveBeenCalledTimes(1);
+      }
+    );
 
     it("デスクトップ環境でローカル実行が可能な場合はローカルで SVG を生成する。", async () => {
       /** ローカル実行スパイモック。 */

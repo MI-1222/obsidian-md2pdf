@@ -54,7 +54,11 @@ export interface TikzRenderOptions {
   /** デスクトップ環境でローカル実行に失敗した場合にリモートへフォールバックするかどうか。 */
   fallbackToRemoteOnPc?: boolean;
 
-  /** モバイル環境でリモートサーバーを使用するかどうか。 */
+  /**
+   * モバイル環境でリモートサーバーを使用するかどうか。
+   * false の場合、デスクトップ以外では要求を送らず、エラー表示にする。デスクトップには影響しない。
+   * @default true
+   */
   useRemoteOnMobile?: boolean;
 }
 
