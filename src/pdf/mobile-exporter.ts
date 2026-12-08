@@ -5,6 +5,9 @@ import type { PdfLayoutSettings, PdfMarginSettings, PdfPaperFormat } from "../se
 /** ネイティブの PDF 出力を使える、モバイル版 Obsidian の最小の版。 */
 const MIN_NATIVE_PDF_VERSION = "1.15.0";
 
+/** HTML の中のスクリプトとイベント属性の実行を禁じる指定。 */
+const NO_SCRIPT_POLICY = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'">`;
+
 /** モバイルの PDF 出力オプション。 */
 export interface MobilePdfOptions {
   /** PDF の題名。共有の画面に出るファイル名になる。 */
@@ -55,13 +58,31 @@ function toMarginsType(margin: PdfMarginSettings | undefined): 0 | 1 {
 }
 
 /**
+ * HTML 文書の `head` の先頭に、スクリプトを禁じる指定を足す。
+ * ネイティブの描画はアプリと同じオリジンでスクリプトを実行するため、
+ * サニタイズの漏れがあっても動かないようにする。
+ *
+ * @throws 文書の先頭が `<html>`、`<head>` の並び (前の `<!DOCTYPE>` は任意) でない場合。
+ * コメントや本文の中の `<head>` には足さない。
+ */
+function disallowScripts(htmlContent: string): string {
+  const documentStart = /^\s*(?:<!doctype[^>]*>\s*)?<html(?:\s[^>]*)?>\s*<head(?:\s[^>]*)?>/i;
+  if (!documentStart.test(htmlContent)) {
+    throw new Error("スクリプトを禁止できないため、PDF の書き出しを中止しました。");
+  }
+  return htmlContent.replace(documentStart, (start) => `${start}${NO_SCRIPT_POLICY}`);
+}
+
+/**
  * モバイル環境で、Obsidian のネイティブの PDF 出力に HTML を渡す。
  * PDF の保存先や共有先は、表示される画面で利用者が選ぶ。
+ * 渡す HTML には、スクリプトの実行を禁じる CSP を足す。
  *
  * @param htmlContent - 出力対象の完全な HTML 文字列。
  * @param options - モバイルの PDF 出力オプション。
  * @returns ネイティブの呼び出しの完了プロミス。利用者が共有先を選ぶ前に解決しうる。
- * @throws Obsidian が 1.15.0 より古い場合、ネイティブの機能が見つからない場合、呼び出しに失敗した場合。
+ * @throws Obsidian が 1.15.0 より古い場合、ネイティブの機能が見つからない場合、
+ * HTML の先頭に `head` が無い場合、呼び出しに失敗した場合。
  */
 export async function printMobileDocument(
   htmlContent: string,
@@ -88,7 +109,7 @@ export async function printMobileDocument(
     pageSize: layout?.format ?? "A4",
     landscape: layout?.orientation === "landscape",
     marginsType: toMarginsType(layout?.margin),
-    html: htmlContent,
+    html: disallowScripts(htmlContent),
     baseUrl: document.baseURI,
   });
 }

@@ -2,6 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { printMobileDocument, saveMobileHtmlToVault } from "../../src/pdf/mobile-exporter";
 import { requireApiVersion, type App } from "obsidian";
 import { DEFAULT_SETTINGS } from "../../src/settings/defaults";
+import { generateHtmlDocument } from "../../src/styles/css-builder";
+
+/** ネイティブの出力に渡せる最小の HTML 文書。 */
+const MINIMAL_DOCUMENT = "<html><head></head><body><p>a</p></body></html>";
+
+/** スクリプトを禁じる指定の要素。 */
+const CSP_META = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'">`;
 
 describe("mobile-exporter", () => {
   beforeEach(() => {
@@ -23,7 +30,7 @@ describe("mobile-exporter", () => {
     });
 
     it("ネイティブの printToPdf に題名、HTML、用紙の設定を渡すこと。", async () => {
-      await printMobileDocument("<html><body><h1>Mobile Test</h1></body></html>", {
+      await printMobileDocument("<html><head></head><body><h1>Mobile Test</h1></body></html>", {
         title: "MyNote",
         layoutSettings: { ...DEFAULT_SETTINGS.pdf, format: "Letter", orientation: "landscape" },
       });
@@ -34,13 +41,13 @@ describe("mobile-exporter", () => {
         pageSize: "Letter",
         landscape: true,
         marginsType: 0,
-        html: "<html><body><h1>Mobile Test</h1></body></html>",
+        html: `<html><head>${CSP_META}</head><body><h1>Mobile Test</h1></body></html>`,
         baseUrl: document.baseURI,
       });
     });
 
     it("レイアウトの指定が無い場合は A4 の縦、既定の余白にすること。", async () => {
-      await printMobileDocument("<p>a</p>", { title: "t" });
+      await printMobileDocument(MINIMAL_DOCUMENT, { title: "t" });
 
       expect(printToPdf).toHaveBeenCalledWith(
         expect.objectContaining({ pageSize: "A4", landscape: false, marginsType: 0 })
@@ -49,7 +56,7 @@ describe("mobile-exporter", () => {
 
     /** 指定の余白で書き出し、ネイティブへ渡った `marginsType` を返す。 */
     const marginsTypeFor = async ([top, right, bottom, left]: string[]): Promise<unknown> => {
-      await printMobileDocument("<p>a</p>", {
+      await printMobileDocument(MINIMAL_DOCUMENT, {
         title: "t",
         layoutSettings: { margin: { top, right, bottom, left } },
       });
@@ -84,7 +91,7 @@ describe("mobile-exporter", () => {
     it("Obsidian が 1.15.0 より古い場合は呼ばずに失敗すること。", async () => {
       vi.mocked(requireApiVersion).mockReturnValue(false);
 
-      await expect(printMobileDocument("<p>a</p>", { title: "t" })).rejects.toThrow(
+      await expect(printMobileDocument(MINIMAL_DOCUMENT, { title: "t" })).rejects.toThrow(
         "Obsidian 1.15.0 以上が必要です。"
       );
       expect(requireApiVersion).toHaveBeenCalledWith("1.15.0");
@@ -98,15 +105,54 @@ describe("mobile-exporter", () => {
     ])("$name 場合は失敗すること。", async ({ capacitor }) => {
       vi.stubGlobal("Capacitor", capacitor);
 
-      await expect(printMobileDocument("<p>a</p>", { title: "t" })).rejects.toThrow(
+      await expect(printMobileDocument(MINIMAL_DOCUMENT, { title: "t" })).rejects.toThrow(
         "PDF の書き出し機能を呼び出せません。"
       );
+    });
+
+    /** ネイティブの出力に渡った HTML を返す。 */
+    const passedHtml = (): string => printToPdf.mock.calls[0][0].html;
+
+    it("生成した HTML 文書の head の先頭に、スクリプトを禁じる指定を足すこと。", async () => {
+      const source = generateHtmlDocument("<p>本文</p>", { title: "t" });
+
+      await printMobileDocument(source, { title: "t" });
+
+      const parsed = new DOMParser().parseFromString(passedHtml(), "text/html");
+      const first = parsed.head.firstElementChild;
+      expect(first?.getAttribute("http-equiv")).toBe("Content-Security-Policy");
+      expect(first?.getAttribute("content")).toBe("script-src 'none'");
+      expect(passedHtml().replace(CSP_META, "")).toBe(source);
+    });
+
+    it("属性を持つ大文字の head にも指定を足し、本文の head の文字列は変えないこと。", async () => {
+      await printMobileDocument('<HTML><HEAD lang="ja"></HEAD><body><head></body></HTML>', {
+        title: "t",
+      });
+
+      expect(passedHtml()).toBe(
+        `<HTML><HEAD lang="ja">${CSP_META}</HEAD><body><head></body></HTML>`
+      );
+    });
+
+    it.each([
+      { name: "head が無い", html: "<p>a</p>" },
+      { name: "head の位置に header 要素がある", html: "<html><header>a</header></html>" },
+      { name: "本文にだけ head の文字列がある", html: "<html><body><head></body></html>" },
+      { name: "head の前のコメントに head の文字列がある", html: "<html><!-- <head> --><head>" },
+      { name: "head より前に別の要素がある", html: "<html><script></script><head></head></html>" },
+      { name: "先頭が html でない", html: "<p>a</p><html><head></head></html>" },
+    ])("$name HTML は、指定を足せないため出力しないこと。", async ({ html }) => {
+      await expect(printMobileDocument(html, { title: "t" })).rejects.toThrow(
+        "スクリプトを禁止できないため"
+      );
+      expect(printToPdf).not.toHaveBeenCalled();
     });
 
     it("ネイティブの呼び出しの失敗を呼び出し元へ伝えること。", async () => {
       printToPdf.mockRejectedValue(new Error("not implemented"));
 
-      await expect(printMobileDocument("<p>a</p>", { title: "t" })).rejects.toThrow(
+      await expect(printMobileDocument(MINIMAL_DOCUMENT, { title: "t" })).rejects.toThrow(
         "not implemented"
       );
     });
