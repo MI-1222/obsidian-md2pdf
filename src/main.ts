@@ -12,6 +12,7 @@ import { DEFAULT_SETTINGS, Md2PdfSettingTab, type Md2PdfSettings } from "./setti
 import { deepMerge } from "./utils/object";
 import { PdfExportModal } from "./ui/export-modal";
 import { MarkdownCompiler } from "./compiler/markdown-compiler";
+import { clearTikzCache } from "./compiler/renderers/tikz";
 import { generateHtmlDocument } from "./styles/css-builder";
 import { generateDesktopPdf } from "./pdf/desktop-exporter";
 import { printMobileDocument } from "./pdf/mobile-exporter";
@@ -37,6 +38,7 @@ export default class Md2PdfPlugin extends Plugin {
   /** プラグインの終了・破棄処理を実行する。 */
   onunload(): void {
     console.log("Unloading obsidian-md2pdf plugin.");
+    clearTikzCache();
   }
 
   /** 保存済み設定を読み込み、デフォルト設定とディープマージして保持する。 */

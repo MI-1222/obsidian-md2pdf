@@ -27,7 +27,13 @@ const TIKZ_RESPONSE_MARGIN_MS = 5000;
 /** macOS で TeX のコマンドと、TeX が呼び出す外部コマンドが置かれる標準のディレクトリ。 */
 const MACOS_TEX_DIRECTORIES = ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"];
 
-/** TikZ レンダリング結果のインメモリキャッシュ (Key: コードと設定の複合文字列, Value: SVG 文字列)。 */
+/** TikZ キャッシュに残す件数の上限。 */
+const TIKZ_CACHE_MAX_ENTRIES = 100;
+
+/**
+ * TikZ レンダリング結果のインメモリキャッシュ。
+ * キーは `createCacheKey` の文字列、値はコンテナで包んだ SVG の HTML。登録の古い順に並ぶ。
+ */
 const tikzCache = new Map<string, string>();
 
 /**
@@ -47,13 +53,38 @@ function escapeHtml(text: string): string {
 
 /**
  * キャッシュキーを生成する。
+ * 同じコードでも、描いた経路とサーバーが違えば結果が違いうるため、キーを分ける。
  *
  * @param code - TikZ コード。
- * @param preamble - LaTeX プリアンブル。
+ * @param options - レンダラー設定オプション。`preamble` と、リモートでは `serverUrl` を使う。
+ * @param route - SVG を作る経路。`fallback` はローカルの失敗後のリモート、`remote` は最初からリモート。
  * @returns キャッシュキー。
  */
-function createCacheKey(code: string, preamble?: string): string {
-  return `${preamble || ""}:::${code.trim()}`;
+function createCacheKey(
+  code: string,
+  options: TikzRenderOptions,
+  route: "local" | "fallback" | "remote"
+): string {
+  /** 結果を作るサーバー。ローカルの結果はサーバーに依存しないため含めない。 */
+  const serverUrl = route === "local" ? undefined : resolveTikzServerUrl(options.serverUrl);
+
+  return JSON.stringify([route, serverUrl ?? "", options.preamble ?? "", code.trim()]);
+}
+
+/**
+ * 描画結果をキャッシュに登録する。上限を超えた分は、登録の古いものから消す。
+ *
+ * @param key - キャッシュキー。
+ * @param html - コンテナで包んだ SVG の HTML。
+ */
+function storeTikzCache(key: string, html: string): void {
+  tikzCache.set(key, html);
+  for (const oldestKey of tikzCache.keys()) {
+    if (tikzCache.size <= TIKZ_CACHE_MAX_ENTRIES) {
+      break;
+    }
+    tikzCache.delete(oldestKey);
+  }
 }
 
 /**
@@ -353,6 +384,7 @@ export const tikzEngine = {
  * TikZ コードを SVG に変換する（キャッシュ・プラットフォーム判定・ハイブリッドフォールバック対応）。
  * デスクトップ以外で `useRemoteOnMobile` が false の場合は、要求を送らずにエラー表示を返す。
  * 描画済みの図があっても、キャッシュからは返さない。
+ * キャッシュから返すのは、現在の設定で使う経路 (リモートは同じサーバー) で描いた図だけである。
  * 得られた SVG は、`sanitizeSvg` でサニタイズしてから返す。
  * サニタイズの結果に `<svg>` 要素が無い場合は、エラー表示を返し、キャッシュしない。
  *
@@ -369,23 +401,32 @@ export async function renderTikzToSvg(
   /** 設定でモバイルのリモート描画が無効かどうか。 */
   const remoteDisabled = !isDesktop && options.useRemoteOnMobile === false;
 
-  /** キャッシュ参照キー。 */
-  const cacheKey = createCacheKey(code, options.preamble);
-  /** キャッシュ済み SVG。無効の場合は、描画済みの図も返さない。 */
-  const cachedSvg = remoteDisabled ? undefined : tikzCache.get(cacheKey);
-  if (cachedSvg) {
-    return cachedSvg;
-  }
-
   /** デスクトップでローカル実行を優先するかどうかのフラグ。 */
   const preferLocal = options.preferLocalOnDesktop ?? true;
   /** ローカル失敗時にリモートへフォールバックするかどうかのフラグ。 */
   const fallbackToRemote = options.fallbackToRemoteOnPc ?? true;
 
+  /** ローカルの TeX で描くかどうか。 */
+  const usesLocal = isDesktop && preferLocal;
+  /** 最初に試す経路で描いた結果のキー。 */
+  const primaryKey = createCacheKey(code, options, usesLocal ? "local" : "remote");
+  /** フォールバックで描いた結果のキー。 */
+  const fallbackKey = createCacheKey(code, options, "fallback");
+  /** キャッシュ済みの HTML。現在の設定で使わない経路の結果は返さない。 */
+  const cachedSvg = remoteDisabled
+    ? undefined
+    : (tikzCache.get(primaryKey) ??
+      (usesLocal && fallbackToRemote ? tikzCache.get(fallbackKey) : undefined));
+  if (cachedSvg) {
+    return cachedSvg;
+  }
+
   try {
     let svg: string;
+    /** 結果を登録するキー。実際に描いた経路のものにする。 */
+    let cacheKey = primaryKey;
 
-    if (isDesktop && preferLocal) {
+    if (usesLocal) {
       try {
         svg = await tikzEngine.renderLocal(code, options);
       } catch (localError) {
@@ -395,6 +436,7 @@ export async function renderTikzToSvg(
             localError
           );
           svg = await tikzEngine.renderRemote(code, options);
+          cacheKey = fallbackKey;
         } else {
           throw localError;
         }
@@ -415,7 +457,7 @@ export async function renderTikzToSvg(
 
     /** コンテナでラップされた SVG HTML。 */
     const wrappedHtml = `<div class="md2pdf-tikz-container" align="center">${sanitizedSvg}</div>`;
-    tikzCache.set(cacheKey, wrappedHtml);
+    storeTikzCache(cacheKey, wrappedHtml);
     return wrappedHtml;
   } catch (error) {
     console.error("[obsidian-md2pdf] TikZ render error:", error);

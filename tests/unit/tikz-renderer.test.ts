@@ -626,6 +626,170 @@ describe("TikZ Hybrid Renderer", () => {
     });
   });
 
+  describe("キャッシュのキーと件数", () => {
+    /** 切り替える前のサーバー。 */
+    const serverA = "https://a.example.com";
+    /** 切り替えた後のサーバー。 */
+    const serverB = "https://b.example.com";
+    /** 描画した経路や宛先を見分けるための SVG。 */
+    const localSvg = '<svg id="local"></svg>';
+    const svgA = '<svg id="server-a"></svg>';
+    const svgB = '<svg id="server-b"></svg>';
+
+    /** 宛先に応じた SVG を返すリモートの描画に差し替える。 */
+    function spyRemote() {
+      return vi
+        .spyOn(tikzEngine, "renderRemote")
+        .mockImplementation(async (_code, options) =>
+          options?.serverUrl?.includes("b.example.com") ? svgB : svgA
+        );
+    }
+
+    /** ローカルの描画を、常に失敗するものに差し替える。 */
+    function spyFailingLocal() {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      return vi
+        .spyOn(tikzEngine, "renderLocal")
+        .mockRejectedValue(new Error("uplatex command not found"));
+    }
+
+    it.each([
+      { name: "モバイル", isDesktop: false, preferLocalOnDesktop: undefined },
+      { name: "デスクトップでリモートを優先", isDesktop: true, preferLocalOnDesktop: false },
+    ])(
+      "$nameの場合、サーバーの URL を変えると再び要求し、変えた先の結果を返す。",
+      async ({ isDesktop, preferLocalOnDesktop }) => {
+        (AppPlatform as unknown as { isDesktop: () => boolean }).isDesktop = () => isDesktop;
+        /** リモート描画のスパイ。 */
+        const remoteSpy = spyRemote();
+        /** 両方の呼び出しで共通のオプション。 */
+        const options = { preferLocalOnDesktop };
+
+        await renderTikzToSvg(sampleTikzCode, { ...options, serverUrl: serverA });
+        /** サーバーを変えた後の結果 HTML。 */
+        const html = await renderTikzToSvg(sampleTikzCode, { ...options, serverUrl: serverB });
+
+        expect(html).toContain(svgB);
+        expect(remoteSpy).toHaveBeenCalledTimes(2);
+      }
+    );
+
+    it("末尾の斜線と前後の空白だけが違う URL は、同じサーバーとして扱う。", async () => {
+      /** リモート描画のスパイ。 */
+      const remoteSpy = spyRemote();
+
+      await renderTikzToSvg(sampleTikzCode, { preferLocalOnDesktop: false, serverUrl: serverA });
+      await renderTikzToSvg(sampleTikzCode, {
+        preferLocalOnDesktop: false,
+        serverUrl: ` ${serverA}/ `,
+      });
+
+      expect(remoteSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("プリアンブルを変えると再び描画する。", async () => {
+      /** ローカル描画のスパイ。 */
+      const localSpy = vi.spyOn(tikzEngine, "renderLocal").mockResolvedValue(localSvg);
+
+      await renderTikzToSvg(sampleTikzCode, { preamble: "\\usetikzlibrary{arrows}" });
+      await renderTikzToSvg(sampleTikzCode, { preamble: "\\usetikzlibrary{calc}" });
+
+      expect(localSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("リモートで描いた結果を、ローカルの描画の結果として返さない。", async () => {
+      spyRemote();
+      /** ローカル描画のスパイ。 */
+      const localSpy = vi.spyOn(tikzEngine, "renderLocal").mockResolvedValue(localSvg);
+      await renderTikzToSvg(sampleTikzCode, { preferLocalOnDesktop: false, serverUrl: serverA });
+
+      /** ローカルを優先する設定での結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, { serverUrl: serverA });
+
+      expect(html).toContain(localSvg);
+      expect(localSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("ローカルで描いた結果は、サーバーの URL を変えても使い回す。", async () => {
+      /** ローカル描画のスパイ。 */
+      const localSpy = vi.spyOn(tikzEngine, "renderLocal").mockResolvedValue(localSvg);
+
+      await renderTikzToSvg(sampleTikzCode, { serverUrl: serverA });
+      /** サーバーを変えた後の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, { serverUrl: serverB });
+
+      expect(html).toContain(localSvg);
+      expect(localSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("フォールバックで描いた結果は、ローカルを再試行せずに使い回す。", async () => {
+      /** ローカル描画のスパイ。 */
+      const localSpy = spyFailingLocal();
+      /** リモート描画のスパイ。 */
+      const remoteSpy = spyRemote();
+
+      await renderTikzToSvg(sampleTikzCode, { serverUrl: serverA });
+      /** 2 回目の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, { serverUrl: serverA });
+
+      expect(html).toContain(svgA);
+      expect(localSpy).toHaveBeenCalledTimes(1);
+      expect(remoteSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("フォールバックで描いた後にサーバーの URL を変えると、変えた先へ要求する。", async () => {
+      spyFailingLocal();
+      spyRemote();
+
+      await renderTikzToSvg(sampleTikzCode, { serverUrl: serverA });
+      /** サーバーを変えた後の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, { serverUrl: serverB });
+
+      expect(html).toContain(svgB);
+    });
+
+    it("フォールバックを無効にした後は、リモートで描いた結果を返さない。", async () => {
+      spyFailingLocal();
+      spyRemote();
+      await renderTikzToSvg(sampleTikzCode, { serverUrl: serverA });
+
+      /** フォールバックを無効にした後の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, {
+        serverUrl: serverA,
+        fallbackToRemoteOnPc: false,
+      });
+
+      expect(html).toContain("md2pdf-tikz-error");
+      expect(html).not.toContain(svgA);
+    });
+
+    it("100 件を超えると、古いものから消す。", async () => {
+      /** ローカル描画のスパイ。 */
+      const localSpy = vi.spyOn(tikzEngine, "renderLocal").mockResolvedValue(localSvg);
+      /** 番号ごとに異なる図を描画する。 */
+      const render = (index: number) => renderTikzToSvg(`\\node {${index}};`);
+
+      for (let index = 0; index < 100; index++) {
+        await render(index);
+      }
+      // 上限ちょうどまでは、最初の図も残る。
+      await render(0);
+      expect(localSpy).toHaveBeenCalledTimes(100);
+
+      await render(100);
+      expect(getTikzCacheSize()).toBe(100);
+      expect(localSpy).toHaveBeenCalledTimes(101);
+
+      // 消えるのは最も古い 1 件だけで、2 番目以降と最新の図は残る。
+      await render(1);
+      await render(100);
+      expect(localSpy).toHaveBeenCalledTimes(101);
+      await render(0);
+      expect(localSpy).toHaveBeenCalledTimes(102);
+    });
+  });
+
   describe("processTikzPlaceholders", () => {
     it("HTML 内のプレースホルダーを正しく検出し、SVG に置換する。", async () => {
       vi.mocked(requestUrl).mockResolvedValueOnce({
