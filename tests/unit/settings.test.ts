@@ -74,7 +74,7 @@ describe("DEFAULT_SETTINGS", () => {
     expect(DEFAULT_SETTINGS.tikz.apiKey).toBe("");
     expect(DEFAULT_SETTINGS.tikz.useRemoteOnMobile).toBe(true);
     expect(DEFAULT_SETTINGS.tikz.fallbackToRemoteOnPc).toBe(true);
-    expect(DEFAULT_SETTINGS.tikz.timeoutMs).toBe(30000);
+    expect(DEFAULT_SETTINGS.tikz.timeoutMs).toBe(10000);
 
     expect(DEFAULT_SETTINGS.pdf.format).toBe("A4");
     expect(DEFAULT_SETTINGS.pdf.orientation).toBe("portrait");

@@ -1,16 +1,39 @@
-import { requestUrl } from "obsidian";
+import { requestUrl, type RequestUrlParam, type RequestUrlResponse } from "obsidian";
 import { AppPlatform } from "../../utils/platform";
 import { sanitizeSvg } from "../sanitize";
 import type { TikzRenderOptions } from "../types";
 import type { components } from "../../types/tikz-api";
 
-/** デフォルトの TikZ レンダリングサーバー URL。 */
-export const DEFAULT_TIKZ_SERVER = "http://localhost:8080";
+/** TikZ レンダリングサーバーの URL が無いことを利用者に伝える文。 */
+export const TIKZ_SERVER_UNSET_MESSAGE =
+  "TikZ サーバーが未設定です。プラグインの設定でサーバー URL を入力してください。";
+
+/** モバイルでのリモート描画が設定で無効なため、TikZ を描けないことを利用者に伝える文。 */
+const TIKZ_MOBILE_REMOTE_DISABLED_MESSAGE =
+  "モバイル環境でのリモート描画が無効です。プラグインの設定で「モバイル環境でリモートサーバーを使用」を有効にしてください。";
+
+/** tex-tikz-server が `timeout_ms` に受け付ける下限 (ミリ秒)。 */
+const TIKZ_TIMEOUT_MIN_MS = 1000;
+
+/** tex-tikz-server が `timeout_ms` に受け付ける上限 (ミリ秒)。 */
+export const TIKZ_TIMEOUT_MAX_MS = 15000;
+
+/** `timeout_ms` の指定が無い場合の値 (ミリ秒)。tex-tikz-server の API の既定値と同じ。 */
+const TIKZ_TIMEOUT_DEFAULT_MS = 10000;
+
+/** 応答を待つ上限を決めるときに、コンパイルの制限時間へ足す通信の余裕 (ミリ秒)。 */
+const TIKZ_RESPONSE_MARGIN_MS = 5000;
 
 /** macOS で TeX のコマンドと、TeX が呼び出す外部コマンドが置かれる標準のディレクトリ。 */
 const MACOS_TEX_DIRECTORIES = ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"];
 
-/** TikZ レンダリング結果のインメモリキャッシュ (Key: コードと設定の複合文字列, Value: SVG 文字列)。 */
+/** TikZ キャッシュに残す件数の上限。 */
+const TIKZ_CACHE_MAX_ENTRIES = 100;
+
+/**
+ * TikZ レンダリング結果のインメモリキャッシュ。
+ * キーは `createCacheKey` の文字列、値はコンテナで包んだ SVG の HTML。登録の古い順に並ぶ。
+ */
 const tikzCache = new Map<string, string>();
 
 /**
@@ -30,13 +53,38 @@ function escapeHtml(text: string): string {
 
 /**
  * キャッシュキーを生成する。
+ * 同じコードでも、描いた経路とサーバーが違えば結果が違いうるため、キーを分ける。
  *
  * @param code - TikZ コード。
- * @param preamble - LaTeX プリアンブル。
+ * @param options - レンダラー設定オプション。`preamble` と、リモートでは `serverUrl` を使う。
+ * @param route - SVG を作る経路。`fallback` はローカルの失敗後のリモート、`remote` は最初からリモート。
  * @returns キャッシュキー。
  */
-function createCacheKey(code: string, preamble?: string): string {
-  return `${preamble || ""}:::${code.trim()}`;
+function createCacheKey(
+  code: string,
+  options: TikzRenderOptions,
+  route: "local" | "fallback" | "remote"
+): string {
+  /** 結果を作るサーバー。ローカルの結果はサーバーに依存しないため含めない。 */
+  const serverUrl = route === "local" ? undefined : resolveTikzServerUrl(options.serverUrl);
+
+  return JSON.stringify([route, serverUrl ?? "", options.preamble ?? "", code.trim()]);
+}
+
+/**
+ * 描画結果をキャッシュに登録する。上限を超えた分は、登録の古いものから消す。
+ *
+ * @param key - キャッシュキー。
+ * @param html - コンテナで包んだ SVG の HTML。
+ */
+function storeTikzCache(key: string, html: string): void {
+  tikzCache.set(key, html);
+  for (const oldestKey of tikzCache.keys()) {
+    if (tikzCache.size <= TIKZ_CACHE_MAX_ENTRIES) {
+      break;
+    }
+    tikzCache.delete(oldestKey);
+  }
 }
 
 /**
@@ -56,31 +104,104 @@ export function getTikzCacheSize(): number {
 }
 
 /**
+ * 設定されたサーバー URL を、要求先の組み立てに使う形に整える。
+ * 前後の空白と末尾の `/` を除く。
+ * 既定の送り先は持たない。ノートの内容を、利用者が指定していない宛先へ送らないためである。
+ *
+ * @param serverUrl - 設定されたサーバー URL。
+ * @returns 整えた URL。URL が無い場合は undefined。
+ */
+export function resolveTikzServerUrl(serverUrl?: string): string | undefined {
+  return serverUrl?.trim().replace(/\/+$/, "") || undefined;
+}
+
+/**
+ * tex-tikz-server の描画 API に送るリクエストヘッダーを組み立てる。
+ *
+ * @param apiKey - 設定された API キー。空白を除いて空の場合は送らない。
+ * @returns JSON の本文を送るためのヘッダー。API キーは `X-API-Key` に入れる。
+ */
+export function buildTikzRequestHeaders(apiKey?: string): Record<string, string> {
+  /** HTTP リクエストヘッダー。 */
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+
+  if (apiKey && apiKey.trim() !== "") {
+    headers["X-API-Key"] = apiKey.trim();
+  }
+
+  return headers;
+}
+
+/**
+ * 設定された制限時間を、サーバーに送る `timeout_ms` の範囲に収める。
+ *
+ * @param timeoutMs - 設定された制限時間 (ミリ秒)。
+ * @returns 範囲内の整数。指定が無いか有限の数でない場合は既定値。
+ */
+function clampTikzTimeout(timeoutMs?: number): number {
+  if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) {
+    return TIKZ_TIMEOUT_DEFAULT_MS;
+  }
+
+  return Math.min(TIKZ_TIMEOUT_MAX_MS, Math.max(TIKZ_TIMEOUT_MIN_MS, Math.trunc(timeoutMs)));
+}
+
+/**
+ * tex-tikz-server へ要求を送り、応答を待つ時間に上限を設ける。
+ * `requestUrl` にはタイムアウトの指定も中断の手段も無いため、上限を超えたら結果を待たずに失敗にする。
+ * 送った要求は取り消されず、後から届いた応答は捨てる。
+ *
+ * @param request - `requestUrl` に渡す要求。
+ * @param compileTimeoutMs - サーバーに許すコンパイルの制限時間 (ミリ秒)。通信の余裕を足した時間だけ待つ。
+ * @returns サーバーの応答。
+ * @throws 上限までに応答が無い場合と、通信に失敗した場合。
+ */
+export async function requestTikzServer(
+  request: RequestUrlParam,
+  compileTimeoutMs: number = TIKZ_TIMEOUT_DEFAULT_MS
+): Promise<RequestUrlResponse> {
+  /** 応答を待つ上限 (ミリ秒)。 */
+  const waitMs = compileTimeoutMs + TIKZ_RESPONSE_MARGIN_MS;
+  /** 打ち切りのタイマー。 */
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** 上限を超えると失敗する Promise。 */
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`TikZ サーバーから応答がありません (${waitMs}ms で打ち切り)`));
+    }, waitMs);
+  });
+
+  try {
+    return await Promise.race([requestUrl(request), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * リモートの tex-tikz-server API を呼び出して TikZ を SVG に変換する。
  *
  * @param code - TikZ コード。
  * @param options - レンダラー設定オプション。
  * @returns 生成された SVG 文字列。
+ * @throws サーバー URL が無い場合 (要求は送らない)、応答が無く打ち切った場合、
+ * サーバーが描画に失敗した場合。
  */
 export async function renderTikzRemote(
   code: string,
   options: TikzRenderOptions = {}
 ): Promise<string> {
   /** サーバーベース URL。 */
-  const serverUrl = (options.serverUrl || DEFAULT_TIKZ_SERVER).replace(/\/+$/, "");
+  const serverUrl = resolveTikzServerUrl(options.serverUrl);
+  if (!serverUrl) {
+    throw new Error(TIKZ_SERVER_UNSET_MESSAGE);
+  }
   /** レンダリング API エンドポイント。 */
   const endpoint = `${serverUrl}/api/v1/render/tikz`;
-  /** リクエストタイムアウト時間 (ms)。 */
-  const timeoutMs = options.timeoutMs ?? 10000;
-
-  /** HTTP リクエストヘッダー。 */
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-
-  if (options.apiKey && options.apiKey.trim() !== "") {
-    headers["X-API-Key"] = options.apiKey.trim();
-  }
+  /** サーバーに送るコンパイルの制限時間 (ミリ秒)。 */
+  const timeoutMs = clampTikzTimeout(options.timeoutMs);
 
   /** API リクエストボディ。 */
   const requestBody: components["schemas"]["RenderTikzRequest"] = {
@@ -91,13 +212,16 @@ export async function renderTikzRemote(
   };
 
   /** HTTP レスポンス。 */
-  const response = await requestUrl({
-    url: endpoint,
-    method: "POST",
-    headers,
-    body: JSON.stringify(requestBody),
-    throw: false,
-  });
+  const response = await requestTikzServer(
+    {
+      url: endpoint,
+      method: "POST",
+      headers: buildTikzRequestHeaders(options.apiKey),
+      body: JSON.stringify(requestBody),
+      throw: false,
+    },
+    timeoutMs
+  );
 
   if (response.status === 200) {
     const data = response.json as components["schemas"]["RenderTikzResponse"];
@@ -258,6 +382,9 @@ export const tikzEngine = {
 
 /**
  * TikZ コードを SVG に変換する（キャッシュ・プラットフォーム判定・ハイブリッドフォールバック対応）。
+ * デスクトップ以外で `useRemoteOnMobile` が false の場合は、要求を送らずにエラー表示を返す。
+ * 描画済みの図があっても、キャッシュからは返さない。
+ * キャッシュから返すのは、現在の設定で使う経路 (リモートは同じサーバー) で描いた図だけである。
  * 得られた SVG は、`sanitizeSvg` でサニタイズしてから返す。
  * サニタイズの結果に `<svg>` 要素が無い場合は、エラー表示を返し、キャッシュしない。
  *
@@ -269,25 +396,37 @@ export async function renderTikzToSvg(
   code: string,
   options: TikzRenderOptions = {}
 ): Promise<string> {
-  /** キャッシュ参照キー。 */
-  const cacheKey = createCacheKey(code, options.preamble);
-  /** キャッシュ済み SVG。 */
-  const cachedSvg = tikzCache.get(cacheKey);
-  if (cachedSvg) {
-    return cachedSvg;
-  }
-
   /** デスクトップ環境フラグ。 */
   const isDesktop = AppPlatform.isDesktop();
+  /** 設定でモバイルのリモート描画が無効かどうか。 */
+  const remoteDisabled = !isDesktop && options.useRemoteOnMobile === false;
+
   /** デスクトップでローカル実行を優先するかどうかのフラグ。 */
   const preferLocal = options.preferLocalOnDesktop ?? true;
   /** ローカル失敗時にリモートへフォールバックするかどうかのフラグ。 */
   const fallbackToRemote = options.fallbackToRemoteOnPc ?? true;
 
+  /** ローカルの TeX で描くかどうか。 */
+  const usesLocal = isDesktop && preferLocal;
+  /** 最初に試す経路で描いた結果のキー。 */
+  const primaryKey = createCacheKey(code, options, usesLocal ? "local" : "remote");
+  /** フォールバックで描いた結果のキー。 */
+  const fallbackKey = createCacheKey(code, options, "fallback");
+  /** キャッシュ済みの HTML。現在の設定で使わない経路の結果は返さない。 */
+  const cachedSvg = remoteDisabled
+    ? undefined
+    : (tikzCache.get(primaryKey) ??
+      (usesLocal && fallbackToRemote ? tikzCache.get(fallbackKey) : undefined));
+  if (cachedSvg) {
+    return cachedSvg;
+  }
+
   try {
     let svg: string;
+    /** 結果を登録するキー。実際に描いた経路のものにする。 */
+    let cacheKey = primaryKey;
 
-    if (isDesktop && preferLocal) {
+    if (usesLocal) {
       try {
         svg = await tikzEngine.renderLocal(code, options);
       } catch (localError) {
@@ -297,10 +436,14 @@ export async function renderTikzToSvg(
             localError
           );
           svg = await tikzEngine.renderRemote(code, options);
+          cacheKey = fallbackKey;
         } else {
           throw localError;
         }
       }
+    } else if (remoteDisabled) {
+      // ローカルの TeX が無い環境では、リモートが無効なら描く手段が無い。
+      throw new Error(TIKZ_MOBILE_REMOTE_DISABLED_MESSAGE);
     } else {
       svg = await tikzEngine.renderRemote(code, options);
     }
@@ -314,7 +457,7 @@ export async function renderTikzToSvg(
 
     /** コンテナでラップされた SVG HTML。 */
     const wrappedHtml = `<div class="md2pdf-tikz-container" align="center">${sanitizedSvg}</div>`;
-    tikzCache.set(cacheKey, wrappedHtml);
+    storeTikzCache(cacheKey, wrappedHtml);
     return wrappedHtml;
   } catch (error) {
     console.error("[obsidian-md2pdf] TikZ render error:", error);

@@ -7,6 +7,7 @@ import * as desktopExporterModule from "../../src/pdf/desktop-exporter";
 import * as pdfSaverModule from "../../src/pdf/pdf-saver";
 import * as mobileExporterModule from "../../src/pdf/mobile-exporter";
 import { AppPlatform } from "../../src/utils/platform";
+import { clearTikzCache, tikzEngine } from "../../src/compiler/renderers/tikz";
 
 describe("PdfExportModal", () => {
   /** 有効なダミー PDF バイト列 (%PDF-1.4...)。 */
@@ -121,6 +122,26 @@ describe("PdfExportModal", () => {
           margin: { top: "0", right: "0", bottom: "0", left: "0" },
         }),
       });
+    });
+
+    it("モバイルでリモート描画を無効にした設定は、TikZ の描画に渡る。", async () => {
+      clearTikzCache();
+      vi.spyOn(AppPlatform, "isDesktop").mockReturnValue(false);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.spyOn(mockApp.vault, "read").mockResolvedValue("```tikz\n\\draw (0,0);\n```");
+      const remoteSpy = vi.spyOn(tikzEngine, "renderRemote").mockResolvedValue("<svg></svg>");
+      const mobileSpy = vi
+        .spyOn(mobileExporterModule, "printMobileDocument")
+        .mockResolvedValue(undefined);
+      mockPlugin.settings.tikz.useRemoteOnMobile = false;
+
+      await new PdfExportModal(mockPlugin, mockFile).executeExport();
+
+      expect(remoteSpy).not.toHaveBeenCalled();
+      expect(mobileSpy).toHaveBeenCalledWith(
+        expect.stringContaining("モバイル環境でのリモート描画が無効です。"),
+        expect.anything()
+      );
     });
 
     it("モバイルの出力の失敗を通知し、設定を保存しない。", async () => {

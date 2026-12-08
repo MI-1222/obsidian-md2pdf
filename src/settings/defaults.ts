@@ -9,7 +9,7 @@ export const DEFAULT_SETTINGS: Readonly<Md2PdfSettings> = {
     apiKey: "",
     useRemoteOnMobile: true,
     fallbackToRemoteOnPc: true,
-    timeoutMs: 30000,
+    timeoutMs: 10000,
   },
   pdf: {
     format: "A4",

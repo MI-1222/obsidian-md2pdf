@@ -41,7 +41,11 @@ export interface TikzRenderOptions {
   /** 追加のプリアンブル (LaTeX パッケージや TikZ ライブラリ指定)。 */
   preamble?: string;
 
-  /** レンダリング処理のタイムアウト時間 (ミリ秒)。 */
+  /**
+   * TeX のコンパイルの制限時間 (ミリ秒)。
+   * リモートでは 1000〜15000 に収めて送り、その値に 5000 を足した時間で応答待ちを打ち切る。
+   * ローカルでは、コマンド 1 回ごとの制限時間としてそのまま使う。
+   */
   timeoutMs?: number;
 
   /** デスクトップ環境でローカル TeX 実行を優先するかどうか。 */
@@ -50,7 +54,11 @@ export interface TikzRenderOptions {
   /** デスクトップ環境でローカル実行に失敗した場合にリモートへフォールバックするかどうか。 */
   fallbackToRemoteOnPc?: boolean;
 
-  /** モバイル環境でリモートサーバーを使用するかどうか。 */
+  /**
+   * モバイル環境でリモートサーバーを使用するかどうか。
+   * false の場合、デスクトップ以外では要求を送らず、エラー表示にする。デスクトップには影響しない。
+   * @default true
+   */
   useRemoteOnMobile?: boolean;
 }
 

@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import { requestUrl } from "obsidian";
 import {
+  buildTikzRequestHeaders,
   renderTikzLocal,
   renderTikzRemote,
   renderTikzToSvg,
@@ -222,6 +223,183 @@ describe("TikZ Hybrid Renderer", () => {
     });
   });
 
+  describe("コンパイルの制限時間と応答待ち", () => {
+    /** 応答を待つテストで使うサーバー URL。 */
+    const serverUrl = "https://tikz.example.com";
+
+    /** 成功の応答。 */
+    const successResponse = {
+      status: 200,
+      headers: {},
+      arrayBuffer: new ArrayBuffer(0),
+      text: "",
+      json: { status: "success", svg: mockSvg },
+    };
+
+    /** 応答を返さない要求を 1 回分だけ用意する。 */
+    function mockNoResponse(): void {
+      vi.mocked(requestUrl).mockReturnValueOnce(
+        new Promise(() => {}) as ReturnType<typeof requestUrl>
+      );
+    }
+
+    /**
+     * Promise の状態を、待たずに調べられる形にする。
+     *
+     * @param promise - 対象の Promise。
+     * @returns 現在の状態。未完了は `pending`、成功は `resolved`、失敗はエラーの文。
+     */
+    function track(promise: Promise<unknown>): { state: string } {
+      /** 現在の状態。 */
+      const result = { state: "pending" };
+      promise.then(
+        () => (result.state = "resolved"),
+        (error: Error) => (result.state = error.message)
+      );
+      return result;
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      { name: "指定なし", timeoutMs: undefined, expected: 10000 },
+      { name: "数値でない値", timeoutMs: Number.NaN, expected: 10000 },
+      { name: "下限未満", timeoutMs: 999, expected: 1000 },
+      { name: "下限", timeoutMs: 1000, expected: 1000 },
+      { name: "範囲内の小数", timeoutMs: 5000.5, expected: 5000 },
+      { name: "上限", timeoutMs: 15000, expected: 15000 },
+      { name: "上限超過", timeoutMs: 15001, expected: 15000 },
+      { name: "以前の既定値", timeoutMs: 30000, expected: 15000 },
+    ])("$nameは timeout_ms を $expected にして送る。", async ({ timeoutMs, expected }) => {
+      vi.mocked(requestUrl).mockResolvedValueOnce(successResponse);
+
+      await renderTikzRemote(sampleTikzCode, { serverUrl, timeoutMs });
+
+      /** 送った要求の本文。 */
+      const { body } = vi.mocked(requestUrl).mock.calls[0][0] as { body: string };
+      expect(JSON.parse(body).timeout_ms).toBe(expected);
+    });
+
+    it.each([
+      { name: "指定なし", timeoutMs: undefined, waitMs: 15000 },
+      { name: "範囲内", timeoutMs: 2000, waitMs: 7000 },
+      { name: "上限超過", timeoutMs: 30000, waitMs: 20000 },
+    ])(
+      "制限時間が$nameなら、応答の無い要求を $waitMs ms で打ち切る。",
+      async ({ timeoutMs, waitMs }) => {
+        vi.useFakeTimers();
+        mockNoResponse();
+
+        /** 描画の状態。 */
+        const result = track(renderTikzRemote(sampleTikzCode, { serverUrl, timeoutMs }));
+
+        await vi.advanceTimersByTimeAsync(waitMs - 1);
+        expect(result.state).toBe("pending");
+        await vi.advanceTimersByTimeAsync(1);
+        expect(result.state).toBe(`TikZ サーバーから応答がありません (${waitMs}ms で打ち切り)`);
+      }
+    );
+
+    it("打ち切った場合はエラー表示にし、キャッシュしない。", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      mockNoResponse();
+
+      /** 描画の結果 HTML を受け取る Promise。 */
+      const rendering = renderTikzToSvg(sampleTikzCode, {
+        preferLocalOnDesktop: false,
+        serverUrl,
+      });
+      /** 描画の状態。 */
+      const result = track(rendering);
+      await vi.advanceTimersByTimeAsync(15000);
+
+      expect(result.state).toBe("resolved");
+      await expect(rendering).resolves.toContain("TikZ サーバーから応答がありません");
+      await expect(rendering).resolves.toContain("md2pdf-tikz-error");
+      expect(getTikzCacheSize()).toBe(0);
+    });
+
+    it.each([
+      { name: "応答があった", respond: () => Promise.resolve(successResponse), state: "resolved" },
+      {
+        name: "通信に失敗した",
+        respond: () => Promise.reject(new Error("net::ERR_FAILED")),
+        state: "net::ERR_FAILED",
+      },
+    ])("$name場合は、打ち切りのタイマーを残さない。", async ({ respond, state }) => {
+      vi.useFakeTimers();
+      vi.mocked(requestUrl).mockReturnValueOnce(respond() as ReturnType<typeof requestUrl>);
+
+      /** 描画の状態。 */
+      const result = track(renderTikzRemote(sampleTikzCode, { serverUrl }));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(result.state).toBe(state);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  describe("サーバー URL が未設定の場合", () => {
+    /** URL が無いとみなす設定値。 */
+    const blankUrls = [
+      { name: "指定なし", serverUrl: undefined },
+      { name: "空文字", serverUrl: "" },
+      { name: "空白のみ", serverUrl: "   " },
+      { name: "斜線のみ", serverUrl: " // " },
+    ];
+
+    it.each(blankUrls)(
+      "URL が$nameなら要求を送らず、未設定のエラー表示にする。",
+      async ({ serverUrl }) => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        /** リモート描画の結果 HTML。 */
+        const html = await renderTikzToSvg(sampleTikzCode, {
+          preferLocalOnDesktop: false,
+          serverUrl,
+        });
+
+        expect(requestUrl).not.toHaveBeenCalled();
+        expect(html).toContain("md2pdf-tikz-error");
+        expect(html).toContain("TikZ サーバーが未設定です。");
+        expect(getTikzCacheSize()).toBe(0);
+      }
+    );
+
+    it("ローカルの描画に失敗してフォールバックしても、要求を送らない。", async () => {
+      vi.spyOn(tikzEngine, "renderLocal").mockRejectedValueOnce(
+        new Error("uplatex command not found")
+      );
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      /** フォールバック後の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode);
+
+      expect(requestUrl).not.toHaveBeenCalled();
+      expect(html).toContain("TikZ サーバーが未設定です。");
+    });
+
+    it("URL の前後の空白と末尾の斜線を除いて要求する。", async () => {
+      vi.mocked(requestUrl).mockResolvedValueOnce({
+        status: 200,
+        headers: {},
+        arrayBuffer: new ArrayBuffer(0),
+        text: "",
+        json: { status: "success", svg: mockSvg },
+      });
+
+      await renderTikzRemote(sampleTikzCode, { serverUrl: " https://tikz.example.com// " });
+
+      expect(requestUrl).toHaveBeenCalledWith(
+        expect.objectContaining({ url: "https://tikz.example.com/api/v1/render/tikz" })
+      );
+    });
+  });
+
   describe("renderTikzToSvg (統合ハイブリッド実行)", () => {
     it("キャッシュが機能し、同一コードの 2 回目の呼び出しではリクエストを行わない。", async () => {
       vi.mocked(requestUrl).mockResolvedValue({
@@ -271,33 +449,110 @@ describe("TikZ Hybrid Renderer", () => {
       expect(getTikzCacheSize()).toBe(0);
     });
 
-    it("モバイル環境ではローカルを試行せず常にリモート API を呼び出す。", async () => {
+    it.each([
+      { name: "未指定", useRemoteOnMobile: undefined },
+      { name: "true", useRemoteOnMobile: true },
+    ])(
+      "モバイル環境で useRemoteOnMobile が$nameなら、ローカルを試行せずリモート API を呼び出す。",
+      async ({ useRemoteOnMobile }) => {
+        (AppPlatform as unknown as { isDesktop: () => boolean }).isDesktop = () => false;
+        (AppPlatform as unknown as { isMobile: () => boolean }).isMobile = () => true;
+
+        vi.mocked(requestUrl).mockResolvedValueOnce({
+          status: 200,
+          headers: {},
+          arrayBuffer: new ArrayBuffer(0),
+          text: "",
+          json: {
+            status: "success",
+            svg: mockSvg,
+          },
+        });
+
+        /** モバイル環境でのレンダリング結果 HTML。 */
+        const html = await renderTikzToSvg(sampleTikzCode, {
+          useRemoteOnMobile,
+          serverUrl: "https://mobile-tikz.example.com",
+        });
+
+        expect(html).toContain(mockSvg);
+        expect(requestUrl).toHaveBeenCalledWith(
+          expect.objectContaining({
+            url: "https://mobile-tikz.example.com/api/v1/render/tikz",
+          })
+        );
+      }
+    );
+
+    it("モバイル環境で useRemoteOnMobile が false の場合は要求を送らず、無効のエラー表示にする。", async () => {
       (AppPlatform as unknown as { isDesktop: () => boolean }).isDesktop = () => false;
       (AppPlatform as unknown as { isMobile: () => boolean }).isMobile = () => true;
+      vi.spyOn(console, "error").mockImplementation(() => {});
 
+      /** リモート描画を無効にした場合の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, {
+        useRemoteOnMobile: false,
+        serverUrl: "https://mobile-tikz.example.com",
+      });
+
+      expect(requestUrl).not.toHaveBeenCalled();
+      expect(html).toContain("md2pdf-tikz-error");
+      expect(html).toContain("モバイル環境でのリモート描画が無効です。");
+      expect(html).toContain(sampleTikzCode);
+      expect(getTikzCacheSize()).toBe(0);
+    });
+
+    it("モバイル環境で useRemoteOnMobile を false にした後は、描画済みの図もエラー表示にする。", async () => {
+      (AppPlatform as unknown as { isDesktop: () => boolean }).isDesktop = () => false;
+      vi.spyOn(console, "error").mockImplementation(() => {});
       vi.mocked(requestUrl).mockResolvedValueOnce({
         status: 200,
         headers: {},
         arrayBuffer: new ArrayBuffer(0),
         text: "",
-        json: {
-          status: "success",
-          svg: mockSvg,
-        },
+        json: { status: "success", svg: mockSvg },
       });
+      /** 設定を切り替える前後で共通のオプション。 */
+      const options = { serverUrl: "https://mobile-tikz.example.com" };
+      await renderTikzToSvg(sampleTikzCode, { ...options, useRemoteOnMobile: true });
 
-      /** モバイル環境でのレンダリング結果 HTML。 */
-      const html = await renderTikzToSvg(sampleTikzCode, {
-        serverUrl: "https://mobile-tikz.example.com",
-      });
+      /** 設定を切った後の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, { ...options, useRemoteOnMobile: false });
 
-      expect(html).toContain(mockSvg);
-      expect(requestUrl).toHaveBeenCalledWith(
-        expect.objectContaining({
-          url: "https://mobile-tikz.example.com/api/v1/render/tikz",
-        })
-      );
+      expect(html).toContain("モバイル環境でのリモート描画が無効です。");
+      expect(html).not.toContain(mockSvg);
+      expect(requestUrl).toHaveBeenCalledTimes(1);
     });
+
+    it.each([
+      { name: "リモートを優先する", preferLocalOnDesktop: false },
+      { name: "ローカルの失敗でフォールバックする", preferLocalOnDesktop: true },
+    ])(
+      "デスクトップ環境で$name場合は、useRemoteOnMobile が false でもリモート API を呼び出す。",
+      async ({ preferLocalOnDesktop }) => {
+        vi.spyOn(tikzEngine, "renderLocal").mockRejectedValue(
+          new Error("uplatex command not found")
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        vi.mocked(requestUrl).mockResolvedValueOnce({
+          status: 200,
+          headers: {},
+          arrayBuffer: new ArrayBuffer(0),
+          text: "",
+          json: { status: "success", svg: mockSvg },
+        });
+
+        /** デスクトップでのリモート描画の結果 HTML。 */
+        const html = await renderTikzToSvg(sampleTikzCode, {
+          preferLocalOnDesktop,
+          useRemoteOnMobile: false,
+          serverUrl: "https://tikz.example.com",
+        });
+
+        expect(html).toContain(mockSvg);
+        expect(requestUrl).toHaveBeenCalledTimes(1);
+      }
+    );
 
     it("デスクトップ環境でローカル実行が可能な場合はローカルで SVG を生成する。", async () => {
       /** ローカル実行スパイモック。 */
@@ -361,12 +616,177 @@ describe("TikZ Hybrid Renderer", () => {
       /** エラーフォールバック HTML。 */
       const html = await renderTikzToSvg(sampleTikzCode, {
         preferLocalOnDesktop: false,
+        serverUrl: "https://tikz.example.com",
       });
 
       expect(html).toContain('class="md2pdf-tikz-container md2pdf-tikz-error"');
       expect(html).toContain("TikZ Render Error:");
       expect(html).toContain("Internal TeX server error");
       expect(html).toContain(sampleTikzCode);
+    });
+  });
+
+  describe("キャッシュのキーと件数", () => {
+    /** 切り替える前のサーバー。 */
+    const serverA = "https://a.example.com";
+    /** 切り替えた後のサーバー。 */
+    const serverB = "https://b.example.com";
+    /** 描画した経路や宛先を見分けるための SVG。 */
+    const localSvg = '<svg id="local"></svg>';
+    const svgA = '<svg id="server-a"></svg>';
+    const svgB = '<svg id="server-b"></svg>';
+
+    /** 宛先に応じた SVG を返すリモートの描画に差し替える。 */
+    function spyRemote() {
+      return vi
+        .spyOn(tikzEngine, "renderRemote")
+        .mockImplementation(async (_code, options) =>
+          options?.serverUrl?.includes("b.example.com") ? svgB : svgA
+        );
+    }
+
+    /** ローカルの描画を、常に失敗するものに差し替える。 */
+    function spyFailingLocal() {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      return vi
+        .spyOn(tikzEngine, "renderLocal")
+        .mockRejectedValue(new Error("uplatex command not found"));
+    }
+
+    it.each([
+      { name: "モバイル", isDesktop: false, preferLocalOnDesktop: undefined },
+      { name: "デスクトップでリモートを優先", isDesktop: true, preferLocalOnDesktop: false },
+    ])(
+      "$nameの場合、サーバーの URL を変えると再び要求し、変えた先の結果を返す。",
+      async ({ isDesktop, preferLocalOnDesktop }) => {
+        (AppPlatform as unknown as { isDesktop: () => boolean }).isDesktop = () => isDesktop;
+        /** リモート描画のスパイ。 */
+        const remoteSpy = spyRemote();
+        /** 両方の呼び出しで共通のオプション。 */
+        const options = { preferLocalOnDesktop };
+
+        await renderTikzToSvg(sampleTikzCode, { ...options, serverUrl: serverA });
+        /** サーバーを変えた後の結果 HTML。 */
+        const html = await renderTikzToSvg(sampleTikzCode, { ...options, serverUrl: serverB });
+
+        expect(html).toContain(svgB);
+        expect(remoteSpy).toHaveBeenCalledTimes(2);
+      }
+    );
+
+    it("末尾の斜線と前後の空白だけが違う URL は、同じサーバーとして扱う。", async () => {
+      /** リモート描画のスパイ。 */
+      const remoteSpy = spyRemote();
+
+      await renderTikzToSvg(sampleTikzCode, { preferLocalOnDesktop: false, serverUrl: serverA });
+      await renderTikzToSvg(sampleTikzCode, {
+        preferLocalOnDesktop: false,
+        serverUrl: ` ${serverA}/ `,
+      });
+
+      expect(remoteSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("プリアンブルを変えると再び描画する。", async () => {
+      /** ローカル描画のスパイ。 */
+      const localSpy = vi.spyOn(tikzEngine, "renderLocal").mockResolvedValue(localSvg);
+
+      await renderTikzToSvg(sampleTikzCode, { preamble: "\\usetikzlibrary{arrows}" });
+      await renderTikzToSvg(sampleTikzCode, { preamble: "\\usetikzlibrary{calc}" });
+
+      expect(localSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("リモートで描いた結果を、ローカルの描画の結果として返さない。", async () => {
+      spyRemote();
+      /** ローカル描画のスパイ。 */
+      const localSpy = vi.spyOn(tikzEngine, "renderLocal").mockResolvedValue(localSvg);
+      await renderTikzToSvg(sampleTikzCode, { preferLocalOnDesktop: false, serverUrl: serverA });
+
+      /** ローカルを優先する設定での結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, { serverUrl: serverA });
+
+      expect(html).toContain(localSvg);
+      expect(localSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("ローカルで描いた結果は、サーバーの URL を変えても使い回す。", async () => {
+      /** ローカル描画のスパイ。 */
+      const localSpy = vi.spyOn(tikzEngine, "renderLocal").mockResolvedValue(localSvg);
+
+      await renderTikzToSvg(sampleTikzCode, { serverUrl: serverA });
+      /** サーバーを変えた後の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, { serverUrl: serverB });
+
+      expect(html).toContain(localSvg);
+      expect(localSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("フォールバックで描いた結果は、ローカルを再試行せずに使い回す。", async () => {
+      /** ローカル描画のスパイ。 */
+      const localSpy = spyFailingLocal();
+      /** リモート描画のスパイ。 */
+      const remoteSpy = spyRemote();
+
+      await renderTikzToSvg(sampleTikzCode, { serverUrl: serverA });
+      /** 2 回目の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, { serverUrl: serverA });
+
+      expect(html).toContain(svgA);
+      expect(localSpy).toHaveBeenCalledTimes(1);
+      expect(remoteSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("フォールバックで描いた後にサーバーの URL を変えると、変えた先へ要求する。", async () => {
+      spyFailingLocal();
+      spyRemote();
+
+      await renderTikzToSvg(sampleTikzCode, { serverUrl: serverA });
+      /** サーバーを変えた後の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, { serverUrl: serverB });
+
+      expect(html).toContain(svgB);
+    });
+
+    it("フォールバックを無効にした後は、リモートで描いた結果を返さない。", async () => {
+      spyFailingLocal();
+      spyRemote();
+      await renderTikzToSvg(sampleTikzCode, { serverUrl: serverA });
+
+      /** フォールバックを無効にした後の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode, {
+        serverUrl: serverA,
+        fallbackToRemoteOnPc: false,
+      });
+
+      expect(html).toContain("md2pdf-tikz-error");
+      expect(html).not.toContain(svgA);
+    });
+
+    it("100 件を超えると、古いものから消す。", async () => {
+      /** ローカル描画のスパイ。 */
+      const localSpy = vi.spyOn(tikzEngine, "renderLocal").mockResolvedValue(localSvg);
+      /** 番号ごとに異なる図を描画する。 */
+      const render = (index: number) => renderTikzToSvg(`\\node {${index}};`);
+
+      for (let index = 0; index < 100; index++) {
+        await render(index);
+      }
+      // 上限ちょうどまでは、最初の図も残る。
+      await render(0);
+      expect(localSpy).toHaveBeenCalledTimes(100);
+
+      await render(100);
+      expect(getTikzCacheSize()).toBe(100);
+      expect(localSpy).toHaveBeenCalledTimes(101);
+
+      // 消えるのは最も古い 1 件だけで、2 番目以降と最新の図は残る。
+      await render(1);
+      await render(100);
+      expect(localSpy).toHaveBeenCalledTimes(101);
+      await render(0);
+      expect(localSpy).toHaveBeenCalledTimes(102);
     });
   });
 
@@ -391,6 +811,7 @@ describe("TikZ Hybrid Renderer", () => {
       /** 置換完了後の HTML。 */
       const result = await processTikzPlaceholders(inputHtml, {
         preferLocalOnDesktop: false,
+        serverUrl: "https://tikz.example.com",
       });
 
       expect(result).toContain("<p>Before</p>");
@@ -437,6 +858,7 @@ describe("TikZ Hybrid Renderer", () => {
       /** 置換完了後の HTML。 */
       const result = await processTikzPlaceholders(inputHtml, {
         preferLocalOnDesktop: false,
+        serverUrl: "https://tikz.example.com",
       });
 
       for (const text of expected) {
@@ -463,7 +885,7 @@ describe("TikZ Hybrid Renderer", () => {
 
       /** テスト用 Markdown コンパイラインスタンス。 */
       const compiler = new MarkdownCompiler({
-        tikz: { preferLocalOnDesktop: false },
+        tikz: { preferLocalOnDesktop: false, serverUrl: "https://tikz.example.com" },
       });
 
       /** 入力 Markdown テキスト。 */
@@ -497,7 +919,7 @@ describe("TikZ Hybrid Renderer", () => {
 
       /** テスト用 Markdown コンパイラインスタンス。 */
       const compiler = new MarkdownCompiler({
-        tikz: { preferLocalOnDesktop: false },
+        tikz: { preferLocalOnDesktop: false, serverUrl: "https://tikz.example.com" },
       });
 
       /** 入力 Markdown テキスト。 */
@@ -529,6 +951,23 @@ Plain text
       expect(html).toContain("<pre><code");
       expect(html).toContain("Plain text");
       expect(requestUrl).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("buildTikzRequestHeaders", () => {
+  it.each([
+    { name: "未指定", apiKey: undefined },
+    { name: "空文字", apiKey: "" },
+    { name: "空白のみ", apiKey: "   " },
+  ])("API キーが$nameなら X-API-Key を付けない。", ({ apiKey }) => {
+    expect(buildTikzRequestHeaders(apiKey)).toEqual({ "Content-Type": "application/json" });
+  });
+
+  it("API キーの前後の空白を除いて X-API-Key に入れる。", () => {
+    expect(buildTikzRequestHeaders(" secret-key ")).toEqual({
+      "Content-Type": "application/json",
+      "X-API-Key": "secret-key",
     });
   });
 });
