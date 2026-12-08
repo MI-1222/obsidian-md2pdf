@@ -61,6 +61,21 @@ classDiagram
     expect(result).toContain("Dog");
   });
 
+  it("SVG は width 100% と、本来の幅を表すインラインの max-width を持つ。", async () => {
+    // 印刷用 CSS は、図を本来の大きさにするためにこの 2 つの属性に依存する。
+    const result = await renderMermaidToSvg("graph TD\n  A --> B");
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML = result;
+    const svg = wrapper.querySelector("svg") as SVGSVGElement;
+
+    expect(svg.getAttribute("width")).toBe("100%");
+    expect(svg.style.maxWidth).toMatch(/^[\d.]+px$/);
+    /** `viewBox` が表す図の本来の幅。 */
+    const viewBoxWidth = Number(svg.getAttribute("viewBox")?.split(" ")[2]);
+    expect(viewBoxWidth).toBeGreaterThan(0);
+    expect(parseFloat(svg.style.maxWidth)).toBeCloseTo(viewBoxWidth, 1);
+  });
+
   it("構文エラーが発生した場合は例外を投げずエラー表示 HTML へフォールバックする。", async () => {
     const invalidCode = `
 graph INVALID_SYNTAX_ERROR???
