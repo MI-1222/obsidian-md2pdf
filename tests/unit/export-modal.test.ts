@@ -1,10 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { PdfExportModal, type Md2PdfPluginLike } from "../../src/ui/export-modal";
 import { DEFAULT_SETTINGS } from "../../src/settings/defaults";
 import { App, TFile } from "obsidian";
 import * as compilerModule from "../../src/compiler/markdown-compiler";
 import * as desktopExporterModule from "../../src/pdf/desktop-exporter";
 import * as pdfSaverModule from "../../src/pdf/pdf-saver";
+import * as mobileExporterModule from "../../src/pdf/mobile-exporter";
+import { AppPlatform } from "../../src/utils/platform";
 
 describe("PdfExportModal", () => {
   /** 有効なダミー PDF バイト列 (%PDF-1.4...)。 */
@@ -31,6 +33,10 @@ describe("PdfExportModal", () => {
       settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
       saveSettings: vi.fn().mockResolvedValue(undefined),
     };
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   describe("初期化と UI 構築", () => {
@@ -88,6 +94,52 @@ describe("PdfExportModal", () => {
       expect(mockPlugin.settings.pdf.format).toBe("A3");
       expect(mockPlugin.settings.style.theme).toBe("github-dark");
       expect(mockPlugin.saveSettings).toHaveBeenCalled();
+    });
+
+    it("モバイルでは、モーダルで選んだ PDF の設定をモバイルの出力に渡す。", async () => {
+      vi.spyOn(AppPlatform, "isDesktop").mockReturnValue(false);
+      vi.spyOn(compilerModule.MarkdownCompiler.prototype, "renderAsync").mockResolvedValue(
+        "<p>Mobile HTML</p>"
+      );
+      const mobileSpy = vi
+        .spyOn(mobileExporterModule, "printMobileDocument")
+        .mockResolvedValue(undefined);
+
+      /** モーダルインスタンス。 */
+      const modal = new PdfExportModal(mockPlugin, mockFile);
+      modal.format = "A3";
+      modal.orientation = "landscape";
+      modal.margin = { top: "0", right: "0", bottom: "0", left: "0" };
+
+      await modal.executeExport();
+
+      expect(mobileSpy).toHaveBeenCalledWith(expect.stringContaining("Mobile HTML"), {
+        title: "MyNote",
+        layoutSettings: expect.objectContaining({
+          format: "A3",
+          orientation: "landscape",
+          margin: { top: "0", right: "0", bottom: "0", left: "0" },
+        }),
+      });
+    });
+
+    it("モバイルの出力の失敗を通知し、設定を保存しない。", async () => {
+      vi.spyOn(AppPlatform, "isDesktop").mockReturnValue(false);
+      vi.spyOn(compilerModule.MarkdownCompiler.prototype, "renderAsync").mockResolvedValue(
+        "<p>Mobile HTML</p>"
+      );
+      /** ネイティブの出力の失敗。 */
+      const failure = new Error("native failure");
+      vi.spyOn(mobileExporterModule, "printMobileDocument").mockRejectedValue(failure);
+      const errorSpy = vi.spyOn(pdfSaverModule.PdfNotifier, "error");
+
+      /** モーダルインスタンス。 */
+      const modal = new PdfExportModal(mockPlugin, mockFile);
+
+      await expect(modal.executeExport()).rejects.toThrow("native failure");
+
+      expect(errorSpy).toHaveBeenCalledWith(failure);
+      expect(mockPlugin.saveSettings).not.toHaveBeenCalled();
     });
 
     it("エクスポート中にエラーが発生した場合は例外を投げる。", async () => {

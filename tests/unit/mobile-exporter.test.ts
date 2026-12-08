@@ -1,99 +1,160 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { printMobileDocument, saveMobileHtmlToVault } from "../../src/pdf/mobile-exporter";
-import type { App } from "obsidian";
+import { requireApiVersion, type App } from "obsidian";
+import { DEFAULT_SETTINGS } from "../../src/settings/defaults";
+import { generateHtmlDocument } from "../../src/styles/css-builder";
+
+/** ネイティブの出力に渡せる最小の HTML 文書。 */
+const MINIMAL_DOCUMENT = "<html><head></head><body><p>a</p></body></html>";
+
+/** スクリプトを禁じる指定の要素。 */
+const CSP_META = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'">`;
 
 describe("mobile-exporter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  afterEach(() => {
-    document.body.innerHTML = "";
-  });
-
   describe("printMobileDocument", () => {
-    it("iframe を生成して HTML を書き込み、print() を呼び出すこと。", async () => {
-      /** print 呼び出しフラグ。 */
-      let printCalled = false;
-      /** focus 呼び出しフラグ。 */
-      let focusCalled = false;
-      /** write 呼び出し引数。 */
-      let writtenHtml = "";
+    /** ネイティブの PDF 出力のモック。 */
+    let printToPdf: ReturnType<typeof vi.fn>;
 
-      /** モック createElement。 */
-      const originalCreateElement = document.createElement.bind(document);
-      vi.spyOn(document, "createElement").mockImplementation((tagName: string) => {
-        const element = originalCreateElement(tagName);
-        if (tagName === "iframe") {
-          const iframe = element as HTMLIFrameElement;
-          const mockDoc = {
-            open: vi.fn(),
-            write: (content: string) => {
-              writtenHtml = content;
-            },
-            close: vi.fn(),
-            fonts: {
-              ready: Promise.resolve(),
-            },
-          };
-          Object.defineProperty(iframe, "contentDocument", {
-            get: () => mockDoc,
-            configurable: true,
-          });
-          Object.defineProperty(iframe, "contentWindow", {
-            value: {
-              document: mockDoc,
-              focus: () => {
-                focusCalled = true;
-              },
-              print: () => {
-                printCalled = true;
-                if (iframe.contentWindow && iframe.contentWindow.onafterprint) {
-                  (iframe.contentWindow.onafterprint as Function)();
-                }
-              },
-              onafterprint: null,
-            },
-            writable: true,
-            configurable: true,
-          });
-        }
-        return element;
-      });
-
-      await printMobileDocument("<html><body><h1>Mobile Test</h1></body></html>", {
-        renderDelayMs: 10,
-        cleanupDelayMs: 10,
-      });
-
-      expect(writtenHtml).toContain("Mobile Test");
-      expect(focusCalled).toBe(true);
-      expect(printCalled).toBe(true);
-      expect(document.querySelector("iframe")).toBeNull();
+    beforeEach(() => {
+      printToPdf = vi.fn().mockResolvedValue(undefined);
+      vi.mocked(requireApiVersion).mockReturnValue(true);
+      vi.stubGlobal("Capacitor", { Plugins: { App: { printToPdf } } });
     });
 
-    it("エラー発生時でも iframe をクリーンアップすること。", async () => {
-      vi.spyOn(document, "createElement").mockImplementationOnce(() => {
-        /** ダミー iframe 要素。 */
-        const iframe = document.createElement("div") as unknown as HTMLIFrameElement;
-        Object.defineProperty(iframe, "contentDocument", {
-          get: () => null,
-          configurable: true,
-        });
-        Object.defineProperty(iframe, "contentWindow", {
-          get: () => null,
-          configurable: true,
-        });
-        return iframe;
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("ネイティブの printToPdf に題名、HTML、用紙の設定を渡すこと。", async () => {
+      await printMobileDocument("<html><head></head><body><h1>Mobile Test</h1></body></html>", {
+        title: "MyNote",
+        layoutSettings: { ...DEFAULT_SETTINGS.pdf, format: "Letter", orientation: "landscape" },
       });
 
-      await expect(
-        printMobileDocument("<html><body>Error Test</body></html>", {
-          renderDelayMs: 0,
-        })
-      ).rejects.toThrow("印刷用 iframe の document にアクセスできませんでした。");
+      expect(printToPdf).toHaveBeenCalledTimes(1);
+      expect(printToPdf).toHaveBeenCalledWith({
+        title: "MyNote",
+        pageSize: "Letter",
+        landscape: true,
+        marginsType: 0,
+        html: `<html><head>${CSP_META}</head><body><h1>Mobile Test</h1></body></html>`,
+        baseUrl: document.baseURI,
+      });
+    });
 
-      expect(document.querySelector("iframe")).toBeNull();
+    it("レイアウトの指定が無い場合は A4 の縦、既定の余白にすること。", async () => {
+      await printMobileDocument(MINIMAL_DOCUMENT, { title: "t" });
+
+      expect(printToPdf).toHaveBeenCalledWith(
+        expect.objectContaining({ pageSize: "A4", landscape: false, marginsType: 0 })
+      );
+    });
+
+    /** 指定の余白で書き出し、ネイティブへ渡った `marginsType` を返す。 */
+    const marginsTypeFor = async ([top, right, bottom, left]: string[]): Promise<unknown> => {
+      await printMobileDocument(MINIMAL_DOCUMENT, {
+        title: "t",
+        layoutSettings: { margin: { top, right, bottom, left } },
+      });
+      return printToPdf.mock.calls[0][0].marginsType;
+    };
+
+    it.each([
+      { name: "単位なし", margin: ["0", "0", "0", "0"] },
+      { name: "単位あり", margin: ["0mm", "0in", "0cm", "0px"] },
+      { name: "小数と空白と大文字", margin: [" 0.0mm ", ".0in", "0.MM", "0 pt"] },
+      { name: "相対の単位", margin: ["0em", "0rem", "0ex", "0ch"] },
+      { name: "割合と Q と pc", margin: ["0%", "0Q", "0pc", "0"] },
+      { name: "符号付き", margin: ["-0", "+0", "-0.0mm", "+.0in"] },
+    ])("四方の余白が 0 ($name) の場合は、余白なしを指定すること。", async ({ margin }) => {
+      expect(await marginsTypeFor(margin)).toBe(1);
+    });
+
+    it.each([
+      { name: "上だけ 0 でない", margin: ["1mm", "0", "0", "0"] },
+      { name: "右だけ 0 でない", margin: ["0", "10mm", "0", "0"] },
+      { name: "下だけ 0 でない", margin: ["0", "0", "0.5in", "0"] },
+      { name: "左だけ 0 でない", margin: ["0", "0", "0", "100mm"] },
+      { name: "空文字は未指定の扱い", margin: ["", "0", "0", "0"] },
+      { name: "単位だけの値", margin: ["mm", "0", "0", "0"] },
+      { name: "符号だけの値", margin: ["-", "0", "0", "0"] },
+      { name: "単位でない文字が続く", margin: ["0abc", "0", "0", "0"] },
+      { name: "calc を使う", margin: ["calc(0mm)", "0", "0", "0"] },
+    ])("余白が $name 場合は、既定の余白を指定すること。", async ({ margin }) => {
+      expect(await marginsTypeFor(margin)).toBe(0);
+    });
+
+    it("Obsidian が 1.15.0 より古い場合は呼ばずに失敗すること。", async () => {
+      vi.mocked(requireApiVersion).mockReturnValue(false);
+
+      await expect(printMobileDocument(MINIMAL_DOCUMENT, { title: "t" })).rejects.toThrow(
+        "Obsidian 1.15.0 以上が必要です。"
+      );
+      expect(requireApiVersion).toHaveBeenCalledWith("1.15.0");
+      expect(printToPdf).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { name: "Capacitor が無い", capacitor: undefined },
+      { name: "Plugins が無い", capacitor: {} },
+      { name: "App が無い", capacitor: { Plugins: {} } },
+    ])("$name 場合は失敗すること。", async ({ capacitor }) => {
+      vi.stubGlobal("Capacitor", capacitor);
+
+      await expect(printMobileDocument(MINIMAL_DOCUMENT, { title: "t" })).rejects.toThrow(
+        "PDF の書き出し機能を呼び出せません。"
+      );
+    });
+
+    /** ネイティブの出力に渡った HTML を返す。 */
+    const passedHtml = (): string => printToPdf.mock.calls[0][0].html;
+
+    it("生成した HTML 文書の head の先頭に、スクリプトを禁じる指定を足すこと。", async () => {
+      const source = generateHtmlDocument("<p>本文</p>", { title: "t" });
+
+      await printMobileDocument(source, { title: "t" });
+
+      const parsed = new DOMParser().parseFromString(passedHtml(), "text/html");
+      const first = parsed.head.firstElementChild;
+      expect(first?.getAttribute("http-equiv")).toBe("Content-Security-Policy");
+      expect(first?.getAttribute("content")).toBe("script-src 'none'");
+      expect(passedHtml().replace(CSP_META, "")).toBe(source);
+    });
+
+    it("属性を持つ大文字の head にも指定を足し、本文の head の文字列は変えないこと。", async () => {
+      await printMobileDocument('<HTML><HEAD lang="ja"></HEAD><body><head></body></HTML>', {
+        title: "t",
+      });
+
+      expect(passedHtml()).toBe(
+        `<HTML><HEAD lang="ja">${CSP_META}</HEAD><body><head></body></HTML>`
+      );
+    });
+
+    it.each([
+      { name: "head が無い", html: "<p>a</p>" },
+      { name: "head の位置に header 要素がある", html: "<html><header>a</header></html>" },
+      { name: "本文にだけ head の文字列がある", html: "<html><body><head></body></html>" },
+      { name: "head の前のコメントに head の文字列がある", html: "<html><!-- <head> --><head>" },
+      { name: "head より前に別の要素がある", html: "<html><script></script><head></head></html>" },
+      { name: "先頭が html でない", html: "<p>a</p><html><head></head></html>" },
+    ])("$name HTML は、指定を足せないため出力しないこと。", async ({ html }) => {
+      await expect(printMobileDocument(html, { title: "t" })).rejects.toThrow(
+        "スクリプトを禁止できないため"
+      );
+      expect(printToPdf).not.toHaveBeenCalled();
+    });
+
+    it("ネイティブの呼び出しの失敗を呼び出し元へ伝えること。", async () => {
+      printToPdf.mockRejectedValue(new Error("not implemented"));
+
+      await expect(printMobileDocument(MINIMAL_DOCUMENT, { title: "t" })).rejects.toThrow(
+        "not implemented"
+      );
     });
   });
 

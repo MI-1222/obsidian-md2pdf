@@ -511,3 +511,6 @@ export const requestUrl = vi.fn(async (_options: unknown): Promise<RequestUrlRes
 export function normalizePath(path: string): string {
   return path.replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\.\//, "");
 }
+
+/** Obsidian requireApiVersion 関数のモック。既定はすべての版を満たす。 */
+export const requireApiVersion = vi.fn((_version: string): boolean => true);

@@ -1,89 +1,117 @@
-import { normalizePath, type App } from "obsidian";
+import { normalizePath, requireApiVersion, type App } from "obsidian";
 import { resolveUniquePath, PdfNotifier, type SavePdfOptions } from "./pdf-saver";
+import type { PdfLayoutSettings, PdfMarginSettings, PdfPaperFormat } from "../settings/types";
 
-/** モバイル印刷オプション。 */
-export interface MobilePrintOptions {
-  /** 印刷前の待機時間 (ミリ秒)。 */
-  renderDelayMs?: number;
-  /** 印刷完了後の iframe クリーンアップ遅延時間 (ミリ秒)。 */
-  cleanupDelayMs?: number;
+/** ネイティブの PDF 出力を使える、モバイル版 Obsidian の最小の版。 */
+const MIN_NATIVE_PDF_VERSION = "1.15.0";
+
+/** HTML の中のスクリプトとイベント属性の実行を禁じる指定。 */
+const NO_SCRIPT_POLICY = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'">`;
+
+/** モバイルの PDF 出力オプション。 */
+export interface MobilePdfOptions {
+  /** PDF の題名。共有の画面に出るファイル名になる。 */
+  title: string;
+  /** PDF レイアウト設定。反映するのは、用紙、向き、余白の有無である。 */
+  layoutSettings?: Partial<PdfLayoutSettings>;
+}
+
+/** ネイティブの `printToPdf` に渡す引数。 */
+interface NativePrintToPdfOptions {
+  title: string;
+  pageSize: PdfPaperFormat;
+  landscape: boolean;
+  /** 余白の種類。0 は既定、1 は余白なし。 */
+  marginsType: 0 | 1;
+  html: string;
+  baseUrl: string;
 }
 
 /**
- * モバイル環境において、非表示の iframe を用いて HTML を読み込み、OS の印刷ダイアログ (AirPrint / PDF 印刷) を起動する。
+ * Obsidian のモバイル版が内部で使う Capacitor のブリッジ。
+ * 公開 API ではないため、Obsidian の更新で変わりうる。
+ */
+interface CapacitorWindow {
+  Capacitor?: {
+    Plugins?: {
+      App?: {
+        printToPdf(options: NativePrintToPdfOptions): Promise<void>;
+      };
+    };
+  };
+}
+
+/** 値が 0 の長さ (`0`、`0mm`、`-0.0em`、`0%` など) かどうかを判定する。 */
+function isZeroLength(value: string): boolean {
+  return /^\s*[+-]?(?:0+(?:\.0*)?|\.0+)\s*(?:mm|cm|q|in|px|pt|pc|em|rem|ex|ch|%)?\s*$/i.test(value);
+}
+
+/**
+ * 余白の設定をネイティブの `marginsType` に変換する。
+ * ネイティブの余白は任意の長さを指定できないため、四方とも 0 の場合だけ余白なしにする。
+ */
+function toMarginsType(margin: PdfMarginSettings | undefined): 0 | 1 {
+  if (!margin) {
+    return 0;
+  }
+  return [margin.top, margin.right, margin.bottom, margin.left].every(isZeroLength) ? 1 : 0;
+}
+
+/**
+ * HTML 文書の `head` の先頭に、スクリプトを禁じる指定を足す。
+ * ネイティブの描画はアプリと同じオリジンでスクリプトを実行するため、
+ * サニタイズの漏れがあっても動かないようにする。
  *
- * @param htmlContent - レンダリング対象の完全な HTML 文字列。
- * @param options - モバイル印刷オプション。
- * @returns 印刷ダイアログの呼び出し完了プロミス。
+ * @throws 文書の先頭が `<html>`、`<head>` の並び (前の `<!DOCTYPE>` は任意) でない場合。
+ * コメントや本文の中の `<head>` には足さない。
+ */
+function disallowScripts(htmlContent: string): string {
+  const documentStart = /^\s*(?:<!doctype[^>]*>\s*)?<html(?:\s[^>]*)?>\s*<head(?:\s[^>]*)?>/i;
+  if (!documentStart.test(htmlContent)) {
+    throw new Error("スクリプトを禁止できないため、PDF の書き出しを中止しました。");
+  }
+  return htmlContent.replace(documentStart, (start) => `${start}${NO_SCRIPT_POLICY}`);
+}
+
+/**
+ * モバイル環境で、Obsidian のネイティブの PDF 出力に HTML を渡す。
+ * PDF の保存先や共有先は、表示される画面で利用者が選ぶ。
+ * 渡す HTML には、スクリプトの実行を禁じる CSP を足す。
+ *
+ * @param htmlContent - 出力対象の完全な HTML 文字列。
+ * @param options - モバイルの PDF 出力オプション。
+ * @returns ネイティブの呼び出しの完了プロミス。利用者が共有先を選ぶ前に解決しうる。
+ * @throws Obsidian が 1.15.0 より古い場合、ネイティブの機能が見つからない場合、
+ * HTML の先頭に `head` が無い場合、呼び出しに失敗した場合。
  */
 export async function printMobileDocument(
   htmlContent: string,
-  options: MobilePrintOptions = {}
+  options: MobilePdfOptions
 ): Promise<void> {
-  /** レンダリング待機ミリ秒。 */
-  const renderDelayMs = options.renderDelayMs ?? 300;
-  /** クリーンアップ待機ミリ秒。 */
-  const cleanupDelayMs = options.cleanupDelayMs ?? 1000;
-
-  /** 一時 iframe 要素。 */
-  const iframe = document.createElement("iframe");
-  iframe.style.position = "fixed";
-  iframe.style.right = "0";
-  iframe.style.bottom = "0";
-  iframe.style.width = "0";
-  iframe.style.height = "0";
-  iframe.style.border = "0";
-  iframe.style.opacity = "0";
-  iframe.style.pointerEvents = "none";
-
-  document.body.appendChild(iframe);
-
-  /** クリーンアップ関数。 */
-  const cleanup = (): void => {
-    try {
-      if (iframe.parentNode) {
-        iframe.parentNode.removeChild(iframe);
-      }
-    } catch {
-      /** すでに削除済みの場合は無視。 */
-    }
-  };
-
-  try {
-    /** iframe の document オブジェクト。 */
-    const doc = iframe.contentDocument || iframe.contentWindow?.document;
-    if (!doc) {
-      throw new Error("印刷用 iframe の document にアクセスできませんでした。");
-    }
-
-    doc.open();
-    doc.write(htmlContent);
-    doc.close();
-
-    /** フォント読み込み完了の待機。 */
-    if (iframe.contentWindow?.document?.fonts?.ready) {
-      await iframe.contentWindow.document.fonts.ready.catch(() => true);
-    }
-
-    if (renderDelayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, renderDelayMs));
-    }
-
-    /** 印刷イベントリスナーの設定。 */
-    if (iframe.contentWindow) {
-      iframe.contentWindow.onafterprint = () => {
-        cleanup();
-      };
-      iframe.contentWindow.focus();
-      iframe.contentWindow.print();
-    }
-
-    /** 念のためのフォールバッククリーンアップタイマー。 */
-    setTimeout(cleanup, cleanupDelayMs + 5000);
-  } catch (error) {
-    cleanup();
-    throw error;
+  if (!requireApiVersion(MIN_NATIVE_PDF_VERSION)) {
+    throw new Error(
+      `モバイルで PDF を書き出すには、Obsidian ${MIN_NATIVE_PDF_VERSION} 以上が必要です。`
+    );
   }
+
+  /**
+   * ネイティブの `App` プラグイン。
+   * 存在しないメソッド名にも関数を返すため、`typeof` では対応の有無を判定できない。
+   */
+  const nativeApp = (window as Window & CapacitorWindow).Capacitor?.Plugins?.App;
+  if (!nativeApp) {
+    throw new Error("この環境では、PDF の書き出し機能を呼び出せません。");
+  }
+
+  const layout = options.layoutSettings;
+  await nativeApp.printToPdf({
+    title: options.title,
+    pageSize: layout?.format ?? "A4",
+    landscape: layout?.orientation === "landscape",
+    marginsType: toMarginsType(layout?.margin),
+    html: disallowScripts(htmlContent),
+    baseUrl: document.baseURI,
+  });
 }
 
 /**
