@@ -5,7 +5,7 @@ import {
   buildPageRule,
   buildPrintCss,
 } from "../../src/styles/themes/print";
-import { buildThemeCss } from "../../src/styles/css-builder";
+import { buildThemeCss, generateHtmlDocument } from "../../src/styles/css-builder";
 import { DEFAULT_SETTINGS } from "../../src/settings/defaults";
 import type { PdfLayoutSettings, PdfOrientation, PdfPaperFormat } from "../../src/settings/types";
 
@@ -249,5 +249,17 @@ describe("Print Styles & @page Rules", () => {
       expect(css).toContain("@media print {");
       expect(css).toContain("-webkit-print-color-adjust: exact !important;");
     });
+  });
+});
+
+describe("インクルードの失敗の表示のスタイル", () => {
+  it("出力する HTML にスタイルを含めることに成功。", () => {
+    const html = generateHtmlDocument("", {
+      title: "note",
+      styleSettings: DEFAULT_SETTINGS.style,
+      layoutSettings: DEFAULT_SETTINGS.pdf,
+    });
+
+    expect(html).toMatch(/\.md2pdf-include-error\s*\{[^}]*(?<![-\w])color:/);
   });
 });

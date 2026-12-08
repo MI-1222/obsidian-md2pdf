@@ -107,8 +107,71 @@ export function stripFrontmatter(markdown: string): string {
 }
 
 /**
- * ファイルインクルード構文 (`!!!include(...)!!!` および `:[...](...)`) を再帰的に解決する。
- * モバイル環境など Node.js の fs が利用できない環境でも Vault アダプタ経由で安全に動作する。
+ * ファイルインクルード構文 `!!!include(パス)!!!` に一致する正規表現。1 番目のグループはパス。
+ * 構文は 1 行に収まるものに限り、パスに `!!!` と `%%` を含めない。閉じていない記述が、
+ * 間にあるコードブロック、同じ行の後ろの構文、コメントの区切りまで取り込まないためである。
+ */
+const INCLUDE_RE = /!{3}[ \t]*include[ \t]*\(((?:(?!!{3}|%%)[^)\r\n])+)\)[ \t]*!{3}/gi;
+
+/**
+ * 展開の対象にするインクルード構文を調べる。
+ * コードブロック、インラインコード、`%%` コメントの中は対象にしない。
+ *
+ * 範囲の判定を変換と一致させるため、各構文を目印に差し替えて描画し、出力に残る目印を調べる。
+ * リンク先の URL など、構文がそのまま出力に残らない位置も対象にならない。
+ *
+ * @param markdown - 調べる Markdown テキスト。
+ * @returns 対象にする構文の番号 (出現順、0 始まり)。
+ */
+function findExpandableIncludes(markdown: string): Set<number> {
+  /** 見つかった構文の数。 */
+  let count = 0;
+  /** 構文を、番号を持つ目印に差し替えた本文。目印の外字は、本文から先に取り除く。 */
+  const probe = markdown
+    .replace(/[\uE000\uE001]/g, "\uFFFD")
+    .replace(INCLUDE_RE, () => `\uE000${count++}\uE001`);
+  /** 対象の番号。 */
+  const expandable = new Set<number>();
+  if (count === 0) {
+    return expandable;
+  }
+
+  /** 変換と同じ記法を解析するインスタンス。 */
+  const md = new MarkdownCompiler().getMarkdownItInstance();
+  for (const name of ["code_inline", "code_block", "fence"]) {
+    md.renderer.rules[name] = () => "";
+  }
+  // 数式とフェンスの外の PlantUML はコードとして扱わないため、中身を出力に残す。
+  for (const name of ["math_inline", "math_block", "plantuml_block"]) {
+    md.renderer.rules[name] = (tokens, idx) => tokens[idx].content;
+  }
+
+  for (const match of md.render(probe).matchAll(/\uE000(\d+)\uE001/g)) {
+    expandable.add(Number(match[1]));
+  }
+  return expandable;
+}
+
+/**
+ * 展開できなかったインクルードの、本文に残す表示を作る。
+ * パスは Markdown や HTML として解釈されないように、ASCII の記号を文字参照にする。
+ *
+ * @param reason - 展開できなかった理由。
+ * @param path - インクルード構文に書かれたパス。
+ * @returns 行内に置ける HTML。
+ */
+function formatIncludeError(reason: string, path: string): string {
+  /** 文字として表示するパス。 */
+  const literalPath = path.replace(/[!-/:-@[-`{-~]/g, (char) => `&#${char.charCodeAt(0)};`);
+  return `<span class="md2pdf-include-error">${reason}: ${literalPath}</span>`;
+}
+
+/**
+ * ファイルインクルード構文 `!!!include(パス)!!!` を再帰的に解決する。
+ * コードブロック、インラインコード、`%%` コメントの中の構文は、展開せずに残す。
+ * 読み込んだ内容の先頭の frontmatter は除く。
+ * 読み込みの失敗と循環した参照は、`md2pdf-include-error` の要素に置き換える。
+ * ファイルの読み込みは `fileReader` に任せるため、Node.js の fs が無い環境でも動作する。
  *
  * @param markdown - 入力 Markdown テキスト。
  * @param fileReader - ファイル読み込み関数。
@@ -120,34 +183,33 @@ export function resolveIncludes(
   fileReader: (filePath: string) => string,
   processed: Set<string> = new Set()
 ): string {
-  /** !!!include(path)!!! 構文の正規表現。 */
-  const includeRe1 = /!{3}\s*include\s*\(([^)]+)\)\s*!{3}/gi;
-  /** :[alt](path) 構文の正規表現。 */
-  const includeRe2 = /:\[(?:[^\]]*)\]\(([^)]+)\)/g;
+  /** 展開の対象にする構文の番号。 */
+  const expandable = findExpandableIncludes(markdown);
+  /** 次の構文の番号。 */
+  let index = 0;
 
-  /** インクルード置換ハンドラ関数。 */
-  const replaceHandler = (_match: string, filePath: string): string => {
+  return markdown.replace(INCLUDE_RE, (match: string, filePath: string): string => {
+    if (!expandable.has(index++)) {
+      return match;
+    }
+
     /** トリム済みファイルパス。 */
     const trimmedPath = filePath.trim();
     if (processed.has(trimmedPath)) {
-      return `<!-- Circular include detected: ${trimmedPath} -->`;
+      return formatIncludeError("インクルードが循環しています", trimmedPath);
     }
 
     try {
-      /** インクルード対象ファイル本文。 */
-      const content = fileReader(trimmedPath);
+      /** インクルード対象ファイルの、frontmatter を除いた本文。 */
+      const content = stripFrontmatter(fileReader(trimmedPath));
       /** 循環参照検出用パスセット。 */
       const nextProcessed = new Set(processed);
       nextProcessed.add(trimmedPath);
       return resolveIncludes(content, fileReader, nextProcessed);
     } catch {
-      return `<!-- Failed to include: ${trimmedPath} -->`;
+      return formatIncludeError("インクルードに失敗しました", trimmedPath);
     }
-  };
-
-  let result = markdown.replace(includeRe1, replaceHandler);
-  result = result.replace(includeRe2, replaceHandler);
-  return result;
+  });
 }
 
 import { processMermaidPlaceholders } from "./renderers/mermaid";

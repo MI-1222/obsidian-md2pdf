@@ -300,7 +300,7 @@ $$
     expect(breaksHtml).toContain("<br>");
   });
 
-  it("fileReader を指定して markdown-it-include を利用できる。", () => {
+  it("fileReader を指定してファイルをインクルードできる。", () => {
     const customCompiler = new MarkdownCompiler({
       fileReader: (filePath: string) => {
         if (filePath.includes("sub.md")) {
@@ -313,7 +313,7 @@ $$
     const md = `
 メインファイル。
 
-:[include](sub.md)
+!!!include(sub.md)!!!
 `;
 
     const html = customCompiler.render(md);
@@ -371,7 +371,7 @@ $$
 
   it("frontmatter の中のインクルード構文は読み込まない。", () => {
     const fileReader = vi.fn(() => "読み込んだ内容");
-    const html = compiler.render('---\nref: ":[a](a.md)"\n---\n本文', { fileReader });
+    const html = compiler.render('---\nref: "!!!include(a.md)!!!"\n---\n本文', { fileReader });
 
     expect(fileReader).not.toHaveBeenCalled();
     expect(html).toBe("<p>本文</p>\n");

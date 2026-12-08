@@ -101,13 +101,10 @@ describe("findImageSources", () => {
 });
 
 describe("collectVaultResources のインクルード", () => {
-  it.each([
-    ["`!!!include` の構文", "!!!include(a.md)!!!"],
-    ["`:[]()` の構文", ":[説明](a.md)"],
-  ])("%sで参照したファイルの収集に成功。", async (_name, markdown) => {
+  it("`!!!include` の構文で参照したファイルの収集に成功。", async () => {
     const source = createSource({ "dir/a.md": "内容 A" });
 
-    const resources = await collectVaultResources(markdown, "dir/note.md", source);
+    const resources = await collectVaultResources("!!!include(a.md)!!!", "dir/note.md", source);
 
     expect(source.readText.mock.calls).toEqual([["dir/a.md"]]);
     expect(resources.readInclude("a.md")).toBe("内容 A");
@@ -116,7 +113,7 @@ describe("collectVaultResources のインクルード", () => {
   it("入れ子のインクルードを、ノートのフォルダを基準に収集することに成功。", async () => {
     const source = createSource({
       "dir/sub/a.md": "A !!!include(b.md)!!!",
-      "dir/b.md": "B :[c](c.md)",
+      "dir/b.md": "B !!!include(c.md)!!!",
       "dir/c.md": "C",
     });
 
@@ -148,10 +145,9 @@ describe("collectVaultResources のインクルード", () => {
 
   it.each([
     ["自己参照", { "a.md": "A\n\n!!!include(a.md)!!!" }, ["A"]],
-    ["`:[]()` どうし", { "a.md": "A\n\n:[b](b.md)", "b.md": "B\n\n:[a](a.md)" }, ["A", "B"]],
     [
-      "2 つの構文の混在",
-      { "a.md": "A\n\n:[b](b.md)", "b.md": "B\n\n!!!include(a.md)!!!" },
+      "2 つのファイル",
+      { "a.md": "A\n\n!!!include(b.md)!!!", "b.md": "B\n\n!!!include(a.md)!!!" },
       ["A", "B"],
     ],
     ["表記の違う自己参照", { "a.md": "A\n\n!!!include(./a.md)!!!" }, ["A", "A"]],
@@ -171,7 +167,7 @@ describe("collectVaultResources のインクルード", () => {
     const source = createSource({ "dir/a.md": "A" });
 
     const resources = await collectVaultResources(
-      "!!!include(a.md)!!!\n\n!!!include(./a.md)!!!\n\n:[x](../dir/a.md)",
+      "!!!include(a.md)!!!\n\n!!!include(./a.md)!!!\n\n!!!include(../dir/a.md)!!!",
       "dir/note.md",
       source
     );
@@ -183,7 +179,7 @@ describe("collectVaultResources のインクルード", () => {
   it("frontmatter の中のインクルードを収集しないことに成功。", async () => {
     const source = createSource({ "a.md": "A" });
 
-    await collectVaultResources('---\nref: ":[a](a.md)"\n---\n本文', "note.md", source);
+    await collectVaultResources('---\nref: "!!!include(a.md)!!!"\n---\n本文', "note.md", source);
 
     expect(source.readText).not.toHaveBeenCalled();
   });

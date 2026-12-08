@@ -75,6 +75,7 @@ export class App {
       writeBinary: async () => {},
     },
     read: async (_file: TFile) => "# Sample Markdown",
+    getAbstractFileByPath: (_path: string): TFile | null => null,
   };
 
   workspace = {
