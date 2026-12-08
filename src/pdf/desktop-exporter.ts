@@ -2,6 +2,12 @@ import { AppPlatform } from "../utils/platform";
 import type { DesktopPdfExportOptions, ElectronPrintToPdfOptions } from "./types";
 import type { PdfLayoutSettings } from "../settings/types";
 
+/**
+ * フォントの待機を実行する隔離ワールドの ID。
+ * ページ本体 (0) と、Electron が contextIsolation に使う 999 を避ける。
+ */
+const FONT_WAIT_WORLD_ID = 1000;
+
 /** Electron の BrowserWindow インスタンスの最小限のインターフェース定義。 */
 export interface ElectronBrowserWindowLike {
   /** ページの WebContents。 */
@@ -13,8 +19,11 @@ export interface ElectronBrowserWindowLike {
       event: "did-fail-load",
       listener: (event: unknown, errorCode: number, errorDescription: string) => void
     ): void;
-    /** JavaScript スクリプトの実行。 */
-    executeJavaScript(code: string): Promise<unknown>;
+    /** ページから切り離された隔離ワールドでのスクリプトの実行。 */
+    executeJavaScriptInIsolatedWorld(
+      worldId: number,
+      scripts: Array<{ code: string }>
+    ): Promise<unknown>;
     /** PDF 出力処理の実行。 */
     printToPDF(options: ElectronPrintToPdfOptions): Promise<Buffer | Uint8Array>;
   };
@@ -32,6 +41,8 @@ export type ElectronBrowserWindowConstructor = new (options: {
   webPreferences?: {
     nodeIntegration?: boolean;
     contextIsolation?: boolean;
+    javascript?: boolean;
+    sandbox?: boolean;
   };
 }) => ElectronBrowserWindowLike;
 
@@ -162,12 +173,17 @@ export async function generateDesktopPdf(
     loadUrl = `data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`;
   }
 
-  /** 非表示の一時 BrowserWindow インスタンス。 */
+  /**
+   * 非表示の一時 BrowserWindow インスタンス。
+   * 図は呼び出し前に SVG へ変換済みのため、ページの JavaScript は無効にする。
+   */
   const win = new BrowserWindowClass({
     show: false,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      javascript: false,
+      sandbox: true,
     },
   });
 
@@ -216,9 +232,12 @@ export async function generateDesktopPdf(
     await win.loadURL(loadUrl);
     await loadPromise;
 
-    /** フォント読み込み完了の待機。 */
+    // フォント読み込み完了の待機。JavaScript が無効なページでは executeJavaScript が失敗するため、
+    // 隔離ワールドで実行する。隔離ワールドでも setTimeout は発火しないため、タイマーは使わない。
     await win.webContents
-      .executeJavaScript("document.fonts.ready.then(() => true)")
+      .executeJavaScriptInIsolatedWorld(FONT_WAIT_WORLD_ID, [
+        { code: "document.fonts.ready.then(() => true)" },
+      ])
       .catch(() => true);
 
     if (renderDelayMs > 0) {
