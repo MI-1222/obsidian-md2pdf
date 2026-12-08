@@ -222,6 +222,64 @@ describe("TikZ Hybrid Renderer", () => {
     });
   });
 
+  describe("サーバー URL が未設定の場合", () => {
+    /** URL が無いとみなす設定値。 */
+    const blankUrls = [
+      { name: "指定なし", serverUrl: undefined },
+      { name: "空文字", serverUrl: "" },
+      { name: "空白のみ", serverUrl: "   " },
+      { name: "斜線のみ", serverUrl: " // " },
+    ];
+
+    it.each(blankUrls)(
+      "URL が$nameなら要求を送らず、未設定のエラー表示にする。",
+      async ({ serverUrl }) => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        /** リモート描画の結果 HTML。 */
+        const html = await renderTikzToSvg(sampleTikzCode, {
+          preferLocalOnDesktop: false,
+          serverUrl,
+        });
+
+        expect(requestUrl).not.toHaveBeenCalled();
+        expect(html).toContain("md2pdf-tikz-error");
+        expect(html).toContain("TikZ サーバーが未設定です。");
+        expect(getTikzCacheSize()).toBe(0);
+      }
+    );
+
+    it("ローカルの描画に失敗してフォールバックしても、要求を送らない。", async () => {
+      vi.spyOn(tikzEngine, "renderLocal").mockRejectedValueOnce(
+        new Error("uplatex command not found")
+      );
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      /** フォールバック後の結果 HTML。 */
+      const html = await renderTikzToSvg(sampleTikzCode);
+
+      expect(requestUrl).not.toHaveBeenCalled();
+      expect(html).toContain("TikZ サーバーが未設定です。");
+    });
+
+    it("URL の前後の空白と末尾の斜線を除いて要求する。", async () => {
+      vi.mocked(requestUrl).mockResolvedValueOnce({
+        status: 200,
+        headers: {},
+        arrayBuffer: new ArrayBuffer(0),
+        text: "",
+        json: { status: "success", svg: mockSvg },
+      });
+
+      await renderTikzRemote(sampleTikzCode, { serverUrl: " https://tikz.example.com// " });
+
+      expect(requestUrl).toHaveBeenCalledWith(
+        expect.objectContaining({ url: "https://tikz.example.com/api/v1/render/tikz" })
+      );
+    });
+  });
+
   describe("renderTikzToSvg (統合ハイブリッド実行)", () => {
     it("キャッシュが機能し、同一コードの 2 回目の呼び出しではリクエストを行わない。", async () => {
       vi.mocked(requestUrl).mockResolvedValue({
@@ -361,6 +419,7 @@ describe("TikZ Hybrid Renderer", () => {
       /** エラーフォールバック HTML。 */
       const html = await renderTikzToSvg(sampleTikzCode, {
         preferLocalOnDesktop: false,
+        serverUrl: "https://tikz.example.com",
       });
 
       expect(html).toContain('class="md2pdf-tikz-container md2pdf-tikz-error"');
@@ -391,6 +450,7 @@ describe("TikZ Hybrid Renderer", () => {
       /** 置換完了後の HTML。 */
       const result = await processTikzPlaceholders(inputHtml, {
         preferLocalOnDesktop: false,
+        serverUrl: "https://tikz.example.com",
       });
 
       expect(result).toContain("<p>Before</p>");
@@ -437,6 +497,7 @@ describe("TikZ Hybrid Renderer", () => {
       /** 置換完了後の HTML。 */
       const result = await processTikzPlaceholders(inputHtml, {
         preferLocalOnDesktop: false,
+        serverUrl: "https://tikz.example.com",
       });
 
       for (const text of expected) {
@@ -463,7 +524,7 @@ describe("TikZ Hybrid Renderer", () => {
 
       /** テスト用 Markdown コンパイラインスタンス。 */
       const compiler = new MarkdownCompiler({
-        tikz: { preferLocalOnDesktop: false },
+        tikz: { preferLocalOnDesktop: false, serverUrl: "https://tikz.example.com" },
       });
 
       /** 入力 Markdown テキスト。 */
@@ -497,7 +558,7 @@ describe("TikZ Hybrid Renderer", () => {
 
       /** テスト用 Markdown コンパイラインスタンス。 */
       const compiler = new MarkdownCompiler({
-        tikz: { preferLocalOnDesktop: false },
+        tikz: { preferLocalOnDesktop: false, serverUrl: "https://tikz.example.com" },
       });
 
       /** 入力 Markdown テキスト。 */

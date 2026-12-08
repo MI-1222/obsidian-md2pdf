@@ -4,8 +4,9 @@ import { sanitizeSvg } from "../sanitize";
 import type { TikzRenderOptions } from "../types";
 import type { components } from "../../types/tikz-api";
 
-/** デフォルトの TikZ レンダリングサーバー URL。 */
-export const DEFAULT_TIKZ_SERVER = "http://localhost:8080";
+/** TikZ レンダリングサーバーの URL が無いことを利用者に伝える文。 */
+export const TIKZ_SERVER_UNSET_MESSAGE =
+  "TikZ サーバーが未設定です。プラグインの設定でサーバー URL を入力してください。";
 
 /** macOS で TeX のコマンドと、TeX が呼び出す外部コマンドが置かれる標準のディレクトリ。 */
 const MACOS_TEX_DIRECTORIES = ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"];
@@ -56,18 +57,34 @@ export function getTikzCacheSize(): number {
 }
 
 /**
+ * 設定されたサーバー URL を、要求先の組み立てに使う形に整える。
+ * 前後の空白と末尾の `/` を除く。
+ * 既定の送り先は持たない。ノートの内容を、利用者が指定していない宛先へ送らないためである。
+ *
+ * @param serverUrl - 設定されたサーバー URL。
+ * @returns 整えた URL。URL が無い場合は undefined。
+ */
+export function resolveTikzServerUrl(serverUrl?: string): string | undefined {
+  return serverUrl?.trim().replace(/\/+$/, "") || undefined;
+}
+
+/**
  * リモートの tex-tikz-server API を呼び出して TikZ を SVG に変換する。
  *
  * @param code - TikZ コード。
  * @param options - レンダラー設定オプション。
  * @returns 生成された SVG 文字列。
+ * @throws サーバー URL が無い場合 (要求は送らない) と、サーバーが描画に失敗した場合。
  */
 export async function renderTikzRemote(
   code: string,
   options: TikzRenderOptions = {}
 ): Promise<string> {
   /** サーバーベース URL。 */
-  const serverUrl = (options.serverUrl || DEFAULT_TIKZ_SERVER).replace(/\/+$/, "");
+  const serverUrl = resolveTikzServerUrl(options.serverUrl);
+  if (!serverUrl) {
+    throw new Error(TIKZ_SERVER_UNSET_MESSAGE);
+  }
   /** レンダリング API エンドポイント。 */
   const endpoint = `${serverUrl}/api/v1/render/tikz`;
   /** リクエストタイムアウト時間 (ms)。 */

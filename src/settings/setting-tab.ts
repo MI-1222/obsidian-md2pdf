@@ -1,4 +1,5 @@
 import { type App, Notice, PluginSettingTab, Setting, requestUrl } from "obsidian";
+import { TIKZ_SERVER_UNSET_MESSAGE, resolveTikzServerUrl } from "../compiler/renderers/tikz";
 import type Md2PdfPlugin from "../main";
 import type { HighlightTheme, MarkdownTheme, PdfOrientation, PdfPaperFormat } from "./types";
 import type { components } from "../types/tikz-api";
@@ -399,14 +400,13 @@ export class Md2PdfSettingTab extends PluginSettingTab {
     setDisabled: (disabled: boolean) => any;
     setButtonText: (name: string) => any;
   }): Promise<void> {
-    const rawUrl = this.plugin.settings.tikz.serverUrl;
-    if (!rawUrl) {
-      new Notice("TikZ サーバーの URL を入力してください。");
+    const serverUrl = resolveTikzServerUrl(this.plugin.settings.tikz.serverUrl);
+    if (!serverUrl) {
+      new Notice(TIKZ_SERVER_UNSET_MESSAGE);
       return;
     }
 
-    const normalizedUrl = rawUrl.replace(/\/+$/, "");
-    const healthUrl = `${normalizedUrl}/health`;
+    const healthUrl = `${serverUrl}/health`;
 
     button.setDisabled(true);
     button.setButtonText("テスト中...");

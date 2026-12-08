@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { App, requestUrl, type PluginManifest } from "obsidian";
+import { App, Notice, requestUrl, type PluginManifest } from "obsidian";
 import Md2PdfPlugin from "@/main";
 import { Md2PdfSettingTab } from "@/settings";
+
+// 通知の文面を検査するため、`Notice` を呼び出しの記録が残る関数に差し替える。
+vi.mock("obsidian", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("obsidian")>()),
+  Notice: vi.fn(),
+}));
 
 /**
  * テスト用のマニフェスト。
@@ -78,8 +84,12 @@ describe("Md2PdfSettingTab", () => {
   });
 
   describe("testTikzServerConnection", () => {
-    it("サーバー URL が未設定の場合はエラー Notice を表示して中断する。", async () => {
-      plugin.settings.tikz.serverUrl = "";
+    it.each([
+      { name: "空文字", serverUrl: "" },
+      { name: "空白のみ", serverUrl: "   " },
+      { name: "斜線のみ", serverUrl: "/" },
+    ])("URL が$nameなら要求を送らず、未設定を通知する。", async ({ serverUrl }) => {
+      plugin.settings.tikz.serverUrl = serverUrl;
       const buttonMock = {
         setDisabled: vi.fn(),
         setButtonText: vi.fn(),
@@ -87,12 +97,14 @@ describe("Md2PdfSettingTab", () => {
 
       await settingTab.testTikzServerConnection(buttonMock);
 
+      expect(requestUrl).not.toHaveBeenCalled();
+      expect(Notice).toHaveBeenCalledWith(expect.stringContaining("TikZ サーバーが未設定です。"));
       expect(buttonMock.setDisabled).not.toHaveBeenCalled();
       expect(buttonMock.setButtonText).not.toHaveBeenCalled();
     });
 
     it("サーバーへの接続が成功した場合はバージョン情報付きの Notice を表示する。", async () => {
-      plugin.settings.tikz.serverUrl = "https://tikz.example.com/";
+      plugin.settings.tikz.serverUrl = " https://tikz.example.com// ";
       plugin.settings.tikz.apiKey = "secret-token";
 
       const buttonMock = {
