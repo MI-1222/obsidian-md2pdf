@@ -7,7 +7,7 @@ import {
 } from "../../src/styles/themes/print";
 import { buildThemeCss } from "../../src/styles/css-builder";
 import { DEFAULT_SETTINGS } from "../../src/settings/defaults";
-import type { PdfLayoutSettings } from "../../src/settings/types";
+import type { PdfLayoutSettings, PdfOrientation, PdfPaperFormat } from "../../src/settings/types";
 
 describe("Print Styles & @page Rules", () => {
   describe("BASE_PRINT_CSS", () => {
@@ -120,6 +120,44 @@ describe("Print Styles & @page Rules", () => {
 
       expect(rule).toContain("size: Letter landscape;");
       expect(rule).toContain("margin: 20mm 10mm 25mm 10mm;");
+    });
+  });
+
+  describe("buildPageRule の size", () => {
+    /** 用紙ごとの CSS のキーワード。CSS に `Tabloid` は無く、同じ寸法は `ledger`。 */
+    const keywords: Record<PdfPaperFormat, string> = {
+      A4: "A4",
+      A3: "A3",
+      Letter: "Letter",
+      Legal: "Legal",
+      Tabloid: "ledger",
+    };
+    /** CSS の仕様にある用紙サイズのキーワードと向きの組。実装や上の表とは独立した判定の基準。 */
+    const validSize =
+      /size: (?:a5|a4|a3|b5|b4|jis-b5|jis-b4|letter|legal|ledger) (?:portrait|landscape);/i;
+    /** すべての用紙と向きの組み合わせ。 */
+    const cases = (Object.keys(keywords) as PdfPaperFormat[]).flatMap((format) =>
+      (["portrait", "landscape"] as PdfOrientation[]).map((orientation) => ({
+        format,
+        orientation,
+      }))
+    );
+
+    it.each(cases)(
+      "$format $orientation は CSS で有効な指定になる。",
+      ({ format, orientation }) => {
+        /** 生成された `@page` ルール文字列。 */
+        const rule = buildPageRule({ format, orientation });
+
+        expect(rule).toMatch(validSize);
+        expect(rule).toContain(`size: ${keywords[format]} ${orientation};`);
+      }
+    );
+  });
+
+  describe("buildPageRule の未知の用紙", () => {
+    it("型に無い用紙は、例外を投げず設定値のまま出力する。", () => {
+      expect(buildPageRule({ format: "B5" as PdfPaperFormat })).toContain("size: B5 portrait;");
     });
   });
 

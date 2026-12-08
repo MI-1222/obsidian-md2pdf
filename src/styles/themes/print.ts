@@ -1,12 +1,15 @@
 import type { PdfLayoutSettings, PdfMarginSettings, PdfPaperFormat } from "../../settings/types";
 
-/** 用紙の縦向きでの短辺と長辺。 */
-const PAPER_SIZES: Record<PdfPaperFormat, { short: string; long: string }> = {
-  A4: { short: "210mm", long: "297mm" },
-  A3: { short: "297mm", long: "420mm" },
-  Letter: { short: "8.5in", long: "11in" },
-  Legal: { short: "8.5in", long: "14in" },
-  Tabloid: { short: "11in", long: "17in" },
+/**
+ * 用紙ごとの CSS のキーワードと、縦向きでの短辺と長辺。
+ * CSS の `size` に `Tabloid` は無く、書くと宣言ごと無視されるため、同じ寸法の `ledger` を使う。
+ */
+const PAPER_SIZES: Record<PdfPaperFormat, { keyword: string; short: string; long: string }> = {
+  A4: { keyword: "A4", short: "210mm", long: "297mm" },
+  A3: { keyword: "A3", short: "297mm", long: "420mm" },
+  Letter: { keyword: "Letter", short: "8.5in", long: "11in" },
+  Legal: { keyword: "Legal", short: "8.5in", long: "14in" },
+  Tabloid: { keyword: "ledger", short: "11in", long: "17in" },
 };
 
 /** 縮めた Mermaid の図と同じページに、直前の見出し (2 つ続く場合を含む) を置くための高さ。 */
@@ -157,8 +160,11 @@ export function buildPageRule(layoutSettings?: Partial<PdfLayoutSettings>): stri
   /** 余白設定。 */
   const margin = resolveMargin(layoutSettings?.margin);
 
+  /** CSS の用紙サイズのキーワード。未知の用紙は設定値のまま出力する。 */
+  const keyword = PAPER_SIZES[format]?.keyword ?? format;
+
   return `@page {
-  size: ${format} ${orientation};
+  size: ${keyword} ${orientation};
   margin: ${margin.top} ${margin.right} ${margin.bottom} ${margin.left};
 }`;
 }
