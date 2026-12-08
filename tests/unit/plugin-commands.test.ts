@@ -1,9 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import Md2PdfPlugin from "../../src/main";
 import { App, MarkdownView, Menu, TFile } from "obsidian";
 import * as compilerModule from "../../src/compiler/markdown-compiler";
 import * as desktopExporterModule from "../../src/pdf/desktop-exporter";
 import * as pdfSaverModule from "../../src/pdf/pdf-saver";
+import * as mobileExporterModule from "../../src/pdf/mobile-exporter";
+import { AppPlatform } from "../../src/utils/platform";
+import { DEFAULT_SETTINGS } from "../../src/settings/defaults";
 
 describe("Plugin Commands, Context Menus & Ribbon Integration", () => {
   /** 有効なダミー PDF バイト列 (%PDF-1.4...)。 */
@@ -160,6 +163,53 @@ describe("Plugin Commands, Context Menus & Ribbon Integration", () => {
         validPdfBytes,
         expect.objectContaining({ overwrite: false })
       );
+    });
+  });
+
+  describe("モバイルの exportFileQuick", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("ノート名と PDF の設定をモバイルの出力に渡す。", async () => {
+      vi.spyOn(AppPlatform, "isDesktop").mockReturnValue(false);
+      vi.spyOn(compilerModule.MarkdownCompiler.prototype, "renderAsync").mockResolvedValue(
+        "<p>Mobile HTML</p>"
+      );
+      const mobileSpy = vi
+        .spyOn(mobileExporterModule, "printMobileDocument")
+        .mockResolvedValue(undefined);
+
+      /** 既定値と異なる利用者の設定。 */
+      const userPdfSettings = {
+        ...DEFAULT_SETTINGS.pdf,
+        format: "Legal" as const,
+        orientation: "landscape" as const,
+        margin: { top: "0", right: "0", bottom: "0", left: "0" },
+      };
+      plugin.settings = { ...DEFAULT_SETTINGS, pdf: userPdfSettings };
+
+      await plugin.exportFileQuick(mockMarkdownFile);
+
+      expect(mobileSpy).toHaveBeenCalledWith(expect.stringContaining("Mobile HTML"), {
+        title: "Guide",
+        layoutSettings: userPdfSettings,
+      });
+    });
+
+    it("モバイルの出力の失敗を通知する。", async () => {
+      vi.spyOn(AppPlatform, "isDesktop").mockReturnValue(false);
+      vi.spyOn(compilerModule.MarkdownCompiler.prototype, "renderAsync").mockResolvedValue(
+        "<p>Mobile HTML</p>"
+      );
+      /** ネイティブの出力の失敗。 */
+      const failure = new Error("native failure");
+      vi.spyOn(mobileExporterModule, "printMobileDocument").mockRejectedValue(failure);
+      const errorSpy = vi.spyOn(pdfSaverModule.PdfNotifier, "error");
+
+      await expect(plugin.exportFileQuick(mockMarkdownFile)).rejects.toThrow("native failure");
+
+      expect(errorSpy).toHaveBeenCalledWith(failure);
     });
   });
 

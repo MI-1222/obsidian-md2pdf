@@ -336,8 +336,11 @@ export class PdfExportModal extends Modal {
           showNotice: true,
         });
       } else {
-        /** 5. モバイル印刷ダイアログの起動。 */
-        await printMobileDocument(fullHtml);
+        /** 5. モバイルのネイティブの PDF 出力。 */
+        await printMobileDocument(fullHtml, {
+          title: this.file.basename,
+          layoutSettings: currentLayoutSettings,
+        });
       }
 
       /** 7. 設定値の記憶・永続化。 */

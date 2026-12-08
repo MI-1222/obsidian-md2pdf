@@ -224,8 +224,11 @@ export default class Md2PdfPlugin extends Plugin {
           showNotice: true,
         });
       } else {
-        /** 5. モバイル印刷ダイアログの起動 */
-        await printMobileDocument(fullHtml);
+        /** 5. モバイルのネイティブの PDF 出力 */
+        await printMobileDocument(fullHtml, {
+          title: file.basename,
+          layoutSettings: this.settings.pdf,
+        });
       }
 
       return savedPath;
