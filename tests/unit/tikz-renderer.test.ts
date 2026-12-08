@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import childProcess from "child_process";
+import fs from "fs";
+import path from "path";
 import { requestUrl } from "obsidian";
 import {
+  renderTikzLocal,
   renderTikzRemote,
   renderTikzToSvg,
   processTikzPlaceholders,
@@ -42,6 +46,90 @@ describe("TikZ Hybrid Renderer", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  describe("renderTikzLocal", () => {
+    /** Finder や Dock から起動した macOS のアプリが持つ PATH。 */
+    const guiPath = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+    /** `execFile` に渡されたコマンド名とオプション。 */
+    type ExecCall = { command: string; options: childProcess.ExecFileOptions };
+
+    /**
+     * `execFile` を差し替え、呼び出しを記録する。
+     * `dvisvgm` の呼び出しでは、作業ディレクトリに SVG を書き出す。
+     *
+     * @returns 呼び出しの記録。
+     */
+    function mockExecFile(): ExecCall[] {
+      /** 呼び出しの記録。 */
+      const calls: ExecCall[] = [];
+      vi.spyOn(childProcess, "execFile").mockImplementation(((
+        command: string,
+        _args: string[],
+        options: childProcess.ExecFileOptions,
+        callback: (error: Error | null, stdout: string, stderr: string) => void
+      ) => {
+        calls.push({ command, options });
+        if (command === "dvisvgm") {
+          fs.writeFileSync(path.join(String(options.cwd), "document.svg"), mockSvg, "utf-8");
+        }
+        callback(null, "", "");
+      }) as unknown as typeof childProcess.execFile);
+      return calls;
+    }
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it.each([
+      {
+        name: "TeX の標準の置き場所を末尾に足す",
+        currentPath: guiPath,
+        expected: `${guiPath}:/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin`,
+      },
+      {
+        name: "PATH にある置き場所は重ねず、元の順序を保つ",
+        currentPath: "/opt/homebrew/bin:/usr/local/bin:/usr/bin",
+        expected: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/Library/TeX/texbin",
+      },
+      {
+        name: "PATH が空なら、空の要素を作らない",
+        currentPath: "",
+        expected: "/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin",
+      },
+    ])("macOS では$name。", async ({ currentPath, expected }) => {
+      vi.spyOn(AppPlatform, "isMacOS").mockReturnValue(true);
+      vi.stubEnv("PATH", currentPath);
+      vi.stubEnv("MD2PDF_TEST_VARIABLE", "kept");
+      /** 呼び出しの記録。 */
+      const calls = mockExecFile();
+
+      await expect(renderTikzLocal(sampleTikzCode)).resolves.toBe(mockSvg);
+
+      expect(calls.map((call) => call.command)).toEqual(["uplatex", "dvisvgm"]);
+      for (const { options } of calls) {
+        expect(options.env?.PATH).toBe(expected);
+        // `env` は環境全体を置き換えるため、他の変数が残ることも調べる。
+        expect(options.env?.MD2PDF_TEST_VARIABLE).toBe("kept");
+        expect(options.timeout).toBe(10000);
+      }
+    });
+
+    it("macOS 以外では env を渡さず、現在の環境を引き継ぐ。", async () => {
+      vi.spyOn(AppPlatform, "isMacOS").mockReturnValue(false);
+      /** 呼び出しの記録。 */
+      const calls = mockExecFile();
+
+      await renderTikzLocal(sampleTikzCode);
+
+      expect(calls).toHaveLength(2);
+      for (const { options } of calls) {
+        // `env` は環境全体を置き換えるため、一部の変数だけを渡す誤りも検出する。
+        expect(options.env).toBeUndefined();
+      }
+    });
   });
 
   describe("renderTikzRemote", () => {
