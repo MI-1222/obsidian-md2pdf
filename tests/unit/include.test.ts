@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { MarkdownCompiler, resolveIncludes } from "@/compiler";
-import * as mathModule from "@/compiler/renderers/math";
 
 /** インクルード先を「展開後」にする読み込み関数を作る。 */
 function createReader() {
@@ -43,6 +42,15 @@ describe("インクルードを展開する位置", () => {
     ["閉じていない `%%` コメント", "%%\n!!!include(a.md)!!!"],
     ["コンテナの題名のコメント", "::: info 題名 %%!!!include(a.md)!!!%%\n本文\n:::"],
     ["アラートの題名のコメント", "> [!NOTE] 題名 %%!!!include(a.md)!!!%%\n> 本文"],
+    ["HTML コメントのブロック", "<!--\n!!!include(a.md)!!!\n-->"],
+    ["行内の HTML コメント", "前 <!-- !!!include(a.md)!!! --> 後"],
+    ["行の途中で開く複数行の HTML コメント", "前 <!--\n!!!include(a.md)!!!\n-->"],
+    ["HTML のブロックの中のコメント", "<div>\n<!-- !!!include(a.md)!!! -->\n</div>"],
+    ["閉じていない HTML コメントのブロック", "<!--\n!!!include(a.md)!!!"],
+    ["行内の数式", "$x + !!!include(a.md)!!!$"],
+    ["数式ブロック", "$$\n!!!include(a.md)!!!\n$$"],
+    ["コンテナの題名の数式", "::: info $!!!include(a.md)!!!$\n本文\n:::"],
+    ["フェンスの外の PlantUML", "@startuml\n!!!include(a.md)!!!\n@enduml"],
   ])("%sの中を展開せずに残すことに成功。", (_name, markdown) => {
     const reader = createReader();
 
@@ -61,25 +69,13 @@ describe("インクルードを展開する位置", () => {
     ["コンテナの題名", "::: info !!!include(a.md)!!!\n本文\n:::"],
     ["コンテナの本文", "::: info\n!!!include(a.md)!!!\n:::"],
     ["HTML のブロック", "<div>\n!!!include(a.md)!!!\n</div>"],
-    ["行内の数式", "$x + !!!include(a.md)!!!$"],
-    ["数式ブロック", "$$\n!!!include(a.md)!!!\n$$"],
-    ["フェンスの外の PlantUML", "@startuml\n!!!include(a.md)!!!\n@enduml"],
     ["閉じたコメントの後ろ", "%% 注 %% !!!include(a.md)!!!"],
+    ["閉じた HTML コメントの後ろ", "<!-- 注 --> !!!include(a.md)!!!"],
+    ["閉じていない行内の `<!--` の後ろ", "矢印 <!-- !!!include(a.md)!!!"],
   ])("%sの展開に成功。", (_name, markdown) => {
     expect(resolveIncludes(markdown, createReader())).toBe(
       markdown.replace("!!!include(a.md)!!!", "展開後")
     );
-  });
-
-  it.each([
-    ["行内の数式", "$x + !!!include(a.md)!!!$"],
-    ["数式ブロック", "$$\n!!!include(a.md)!!!\n$$"],
-  ])("%sを、数式の描画結果に頼らずに展開することに成功。", (_name, markdown) => {
-    // 入力の文字が残らない描画結果を模擬する。
-    const spy = vi.spyOn(mathModule, "createMathRenderer").mockReturnValue(() => "<svg></svg>");
-
-    expect(resolveIncludes(markdown, createReader())).toContain("展開後");
-    spy.mockRestore();
   });
 
   it.each([
@@ -233,6 +229,256 @@ describe("インクルード先の frontmatter", () => {
   it("水平線に挟まれた、インクルード先の本文を残すことに成功。", () => {
     const content = "---\n\n本文\n---\n";
 
-    expect(resolveIncludes("!!!include(a.md)!!!", () => content)).toBe(content);
+    expect(resolveIncludes("!!!include(a.md)!!!", () => content).trim()).toBe(content.trim());
+  });
+});
+
+/** 閉じていない記述を持つファイルの後ろに置く、親の本文。 */
+const FOLLOWING = "\n\n親の本文\n\n%%\n親の秘密\n%%";
+
+/** インクルード先を指定して、親の本文を変換する。 */
+function renderWithChild(parent: string, child: string): string {
+  return new MarkdownCompiler().render(parent, { fileReader: () => child });
+}
+
+describe("インクルード先の閉じていない記述", () => {
+  it.each([
+    ["行頭の `%%`", "本文A\n\n%%"],
+    ["中身のある `%%`", "本文A\n\n%%\n子の秘密"],
+    ["段落の末尾の `%%`", "本文A %%"],
+    ["コードフェンス", "```\nコード"],
+    ["チルダのコードフェンス", "~~~\nコード"],
+    ["長いコードフェンス", "````\n```\nコード"],
+    ["最後の行で開くコードフェンス", "本文A\n```"],
+    ["箇条書きの中のコードフェンス", "- 項目\n\n  ```\n  コード"],
+    ["数式ブロック", "$$\nx"],
+    ["HTML コメント", "本文A\n\n<!--\n子の秘密"],
+    ["HTML のブロックの中のコメント", "<div>\n<!--\n子の秘密"],
+  ])("%sが閉じていなくても、親の本文を保つことに成功。", (_name, child) => {
+    const html = renderWithChild(`!!!include(c.md)!!!${FOLLOWING}`, child);
+
+    expect(html).toContain("<p>親の本文</p>");
+    expect(html).not.toContain("親の秘密");
+    expect(html).not.toContain("子の秘密");
+  });
+
+  it.each([
+    ["次の行", "!!!include(c.md)!!!\n公開 %% 親の秘密 %%"],
+    ["同じ行", "!!!include(c.md)!!! 公開 %% 親の秘密 %%"],
+  ])("段落の中の対の無い `%%` が、%sのコメントと対にならないことに成功。", (_name, parent) => {
+    const html = renderWithChild(parent, "本文A %% B\n");
+
+    expect(html).toContain("本文A %% B");
+    expect(html).toContain("公開");
+    expect(html).not.toContain("親の秘密");
+  });
+
+  it.each([
+    ["文中の、閉じたコードフェンス", "前 !!!include(c.md)!!!", "```\nコード\n```"],
+    ["文中の、閉じていないコードフェンス", "前 !!!include(c.md)!!!", "```\nコード"],
+    ["箇条書きの、閉じたコードフェンス", "- !!!include(c.md)!!!", "```\nコード\n```"],
+    ["引用の、閉じたコードフェンス", "> !!!include(c.md)!!!", "```\nコード\n```"],
+    ["文中の数式ブロック", "前 !!!include(c.md)!!!", "$$\nx\n$$"],
+  ])("%sを差し込んでも、親の本文を保つことに成功。", (_name, parent, child) => {
+    const html = renderWithChild(parent + FOLLOWING, child);
+
+    expect(html).toContain("<p>親の本文</p>");
+    expect(html).not.toContain("親の秘密");
+  });
+
+  it.each([
+    ["箇条書き", "- !!!include(c.md)!!!"],
+    ["番号付きの箇条書き", "1. !!!include(c.md)!!!"],
+    ["引用の中の箇条書き", "> - !!!include(c.md)!!!"],
+  ])(
+    "%sの行に複数行の `%%` コメントを差し込んでも、中身を出さないことに成功。",
+    (_name, parent) => {
+      const html = renderWithChild(parent + FOLLOWING, "%%\n子の秘密\n%%");
+
+      expect(html).toContain("<p>親の本文</p>");
+      expect(html).not.toContain("秘密");
+    }
+  );
+
+  it.each([
+    ["コードフェンス", "```\nx\n```"],
+    ["数式ブロック", "$$\nx\n$$"],
+    ["複数行の HTML コメント", "<!--\n子の秘密\n-->"],
+    ["1 行の HTML コメント", "<!-- 子の秘密 -->"],
+    ["HTML のブロック", "<div>d</div>"],
+    ["表", "|a|\n|-|\n|b|"],
+    ["箇条書きの中の閉じていないコメント", "- a\n\n  %%\n  子の秘密"],
+  ])("構文の後ろの文章を、%sに取り込ませないことに成功。", (_name, child) => {
+    const html = renderWithChild("!!!include(c.md)!!! 親の本文 %% 親の秘密 %%", child);
+
+    expect(html).toContain("<p>親の本文 </p>");
+    expect(html).not.toContain("秘密");
+  });
+
+  it.each([
+    ["箇条書きの続きの行の `%%` コメント", "- a\n\n  !!!include(c.md)!!!", "%%\n子の秘密\n%%"],
+    ["箇条書きの続きの行のコードフェンス", "- a\n\n  !!!include(c.md)!!!", "```\nx"],
+    ["見出しの行の HTML コメント", "# !!!include(c.md)!!!", "<!--\n子の秘密\n-->"],
+    ["箇条書きの行の HTML コメント", "- !!!include(c.md)!!!", "<!--\n子の秘密\n-->"],
+  ])("%sを差し込んでも、中身を出さずに親の本文を保つことに成功。", (_name, parent, child) => {
+    const html = renderWithChild(parent + FOLLOWING, child);
+
+    expect(html).toContain("<p>親の本文</p>");
+    expect(html).not.toContain("秘密");
+  });
+
+  it("複数行の内容を、前後の文章と行を分けて差し込むことに成功。", () => {
+    expect(resolveIncludes("前 !!!include(c.md)!!! 後", () => "一\n二")).toBe(
+      "前 \n\n一\n二\n\n 後"
+    );
+  });
+
+  it.each([
+    ["末尾に改行のある 1 行", "- !!!include(c.md)!!!", "項目\n", "- 項目"],
+    ["末尾に CRLF のある 1 行", "# !!!include(c.md)!!! の章", "値\r\n", "# 値 の章"],
+    ["末尾に空行のある 1 行", "前 !!!include(c.md)!!! 後", "値\n\n", "前 値 後"],
+    ["前後に空行のある 1 行", "前 !!!include(c.md)!!! 後", "\n値\n", "前 値 後"],
+    ["行内の HTML", "前 !!!include(c.md)!!! 後", "<b>太字</b>", "前 <b>太字</b> 後"],
+  ])("%sの内容を、行の中に差し込むことに成功。", (_name, parent, child, expected) => {
+    expect(resolveIncludes(parent, () => child)).toBe(expected);
+  });
+
+  it("末尾に改行のあるファイルを表のセルに差し込んでも、行を保つことに成功。", () => {
+    const html = renderWithChild("|a|b|\n|-|-|\n|!!!include(c.md)!!!|右|", "値\n");
+
+    expect(html).toContain("<td>値</td>\n<td>右</td>");
+  });
+
+  it.each([
+    [
+      "子の箇条書きに、親の次の行",
+      "!!!include(c.md)!!!\n親の行",
+      "- a\n- b",
+      "</ul>\n<p>親の行</p>",
+    ],
+    [
+      "子の引用に、親の次の行",
+      "!!!include(c.md)!!!\n親の行",
+      "> a\n> b",
+      "</blockquote>\n<p>親の行</p>",
+    ],
+    ["子の水平線で、親の前の行", "親の行\n!!!include(c.md)!!!", "---\n\n下", "<p>親の行</p>\n<hr>"],
+    ["親の水平線で、子の末尾の段落", "!!!include(c.md)!!!\n---", "一\n二", "<p>一\n二</p>\n<hr>"],
+    [
+      "親の段落に、子の番号付きの箇条書き",
+      "親の行\n!!!include(c.md)!!!",
+      "2. a\n3. b",
+      '<p>親の行</p>\n<ol start="2">',
+    ],
+    [
+      "子の HTML のブロックに、親の次の行",
+      "!!!include(c.md)!!!\n**親の行**",
+      "<div>d</div>",
+      "<p><strong>親の行</strong></p>",
+    ],
+  ])("隣の行との間で、%sを取り込まないことに成功。", (_name, parent, child, expected) => {
+    expect(renderWithChild(parent, child)).toContain(expected);
+  });
+
+  it.each([
+    ["行の途中で開くコメント", "前 <!--\n!!!include(c.md)!!!\n親の秘密\n-->", "一\n二"],
+    ["閉じを持つファイルを含むコメント", "<!--\n!!!include(c.md)!!!\n親の秘密\n-->", "x -->"],
+  ])("親の%sの中身を、出さないことに成功。", (_name, parent, child) => {
+    expect(renderWithChild(parent, child)).not.toContain("親の秘密");
+  });
+
+  it.each([
+    ["表の行", "|1|2|\n|3|4|\n"],
+    ["コメントを含む表の行", "|1 %% 注 %%|2|\n|3 <!-- 注 -->|4|"],
+  ])("複数行の%sを、親の表に差し込むことに成功。", (_name, child) => {
+    const html = renderWithChild("|a|b|\n|-|-|\n!!!include(c.md)!!!", child);
+
+    expect(html.match(/<table>/g)).toHaveLength(1);
+    expect(html).toMatch(/<td>3 ?<\/td>\n<td>4<\/td>/);
+    expect(html).not.toContain("注");
+  });
+
+  it.each([
+    ["後ろ", "!!!include(c.md)!!! 続き", "\n\n|1|\n|2|\n\n 続き"],
+    ["前", "続き !!!include(c.md)!!!", "続き \n\n|1|\n|2|\n\n"],
+  ])("構文の%sに文章がある表の行を、分けて差し込むことに成功。", (_name, line, expected) => {
+    expect(resolveIncludes(line, () => "|1|\n|2|")).toBe(expected);
+  });
+
+  it("区切り行のある表を、親の段落と分けて差し込むことに成功。", () => {
+    const html = renderWithChild("親の行\n!!!include(c.md)!!!\n次の行", "|c|\n|:-:|\n|d|");
+
+    expect(html).toContain("<p>親の行</p>\n<table>");
+    expect(html).toContain("</table>\n<p>次の行</p>");
+  });
+
+  it.each([
+    ["`%%` コメント", "|%%|\n|子の秘密|%%|"],
+    ["HTML コメント", "|a <!--|\n|子の秘密 -->|"],
+  ])("行をまたぐ%sのある表の行は、分けて差し込むことに成功。", (_name, child) => {
+    const html = renderWithChild("|a|b|\n|-|-|\n!!!include(c.md)!!!", child);
+
+    expect(html).not.toContain("子の秘密");
+  });
+
+  it.each([
+    ["次の行", "!!!include(c.md)!!!\n続き --> 後", "本文A <!--"],
+    ["同じ行", "!!!include(c.md)!!! 続き --> 後", "本文A <!--"],
+    ["見出しの同じ行", "# !!!include(c.md)!!! 続き --> 後", "本文A <!--"],
+    ["複数行の内容の次の行", "!!!include(c.md)!!!\n続き --> 後", "一\n本文A <!--"],
+  ])(
+    "段落の途中の閉じていない HTML コメントが、%sの本文を消さないことに成功。",
+    (_name, parent, child) => {
+      const template = document.createElement("template");
+      template.innerHTML = renderWithChild(parent, child);
+
+      // コメントは `textContent` に含まれないため、表示される本文だけを比べる。
+      expect(template.content.textContent).toContain("本文A");
+      expect(template.content.textContent).toContain("続き");
+    }
+  );
+
+  it("HTML のブロックの次の行のコメントを、出さないことに成功。", () => {
+    const html = renderWithChild("!!!include(c.md)!!!\n公開 %% 親の秘密 %%", "<div>d</div>");
+
+    expect(html).toContain("公開");
+    expect(html).not.toContain("親の秘密");
+  });
+
+  it("インクルード先に目印と同じ外字があっても、閉じ忘れを見落とさないことに成功。", () => {
+    const html = renderWithChild(`!!!include(c.md)!!!${FOLLOWING}`, "\uE000\uE002\n\n```");
+
+    expect(html).toContain("<p>親の本文</p>");
+    expect(html).not.toContain("親の秘密");
+  });
+
+  it("入れ子のインクルード先の閉じていない記述が、中間のファイルに及ばないことに成功。", () => {
+    const files: Record<string, string> = {
+      "a.md": "!!!include(b.md)!!!\n\n中間の本文",
+      "b.md": "%%\n子の秘密",
+    };
+
+    const html = new MarkdownCompiler().render("!!!include(a.md)!!!", {
+      fileReader: (path) => files[path],
+    });
+
+    expect(html).toBe("<p>中間の本文</p>\n");
+  });
+
+  it.each([
+    ["コードフェンス", "```\nx\n```"],
+    ["行内の `%%` コメント", "前 %% 注 %% 後\n"],
+    ["複数行の `%%` コメント", "%%\n注\n%%\n"],
+    ["数式ブロック", "$$\ny\n$$"],
+    ["HTML コメント", "<!-- 注 -->\n"],
+    ["表の中のコメント", "|a|\n|-|\n|%% 注 %%|"],
+    ["コード内の区切り", "`%%` と `<!--` の説明"],
+    ["コードフェンスの中の開き", "```\n<!--\n```"],
+    ["`%%` コメントの中の開き", "%%\n<!--\n%%"],
+    ["属性値の中の開き", '<div title="<!--">x</div>'],
+    ["目印と同じ外字を含むコメント", "<!-- \uE000 -->"],
+    ["本文の矢印", "a <-- b --> c"],
+  ])("閉じている%sを、変えずに差し込むことに成功。", (_name, child) => {
+    expect(resolveIncludes("!!!include(c.md)!!!", () => child).trim()).toBe(child.trim());
   });
 });
