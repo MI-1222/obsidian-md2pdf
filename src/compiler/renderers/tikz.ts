@@ -7,6 +7,9 @@ import type { components } from "../../types/tikz-api";
 /** デフォルトの TikZ レンダリングサーバー URL。 */
 export const DEFAULT_TIKZ_SERVER = "http://localhost:8080";
 
+/** macOS で TeX のコマンドと、TeX が呼び出す外部コマンドが置かれる標準のディレクトリ。 */
+const MACOS_TEX_DIRECTORIES = ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"];
+
 /** TikZ レンダリング結果のインメモリキャッシュ (Key: コードと設定の複合文字列, Value: SVG 文字列)。 */
 const tikzCache = new Map<string, string>();
 
@@ -119,7 +122,30 @@ export async function renderTikzRemote(
 }
 
 /**
+ * ローカルの TeX コマンドに渡す環境変数を作る。
+ *
+ * Finder や Dock から起動した macOS のアプリの `PATH` には、TeX の置き場所が含まれない。
+ * そのため macOS では、標準の置き場所のうち `PATH` に無いものを末尾に足す。
+ * 末尾に足すので、元の `PATH` にあるコマンドが優先される。
+ *
+ * @returns macOS では `PATH` を補った環境変数。それ以外では undefined (現在の環境を引き継ぐ)。
+ */
+function createTexEnv(): NodeJS.ProcessEnv | undefined {
+  if (!AppPlatform.isMacOS()) {
+    return undefined;
+  }
+
+  /** 現在の `PATH` の要素。空の要素はカレントディレクトリを指すため、空の `PATH` は分割しない。 */
+  const entries = process.env.PATH ? process.env.PATH.split(":") : [];
+  /** `PATH` に無い標準の置き場所。 */
+  const missing = MACOS_TEX_DIRECTORIES.filter((directory) => !entries.includes(directory));
+
+  return { ...process.env, PATH: [...entries, ...missing].join(":") };
+}
+
+/**
  * デスクトップ環境でローカルの TeX コマンド (uplatex -> dvisvgm) を実行して SVG を生成する。
+ * macOS では、TeX の標準の置き場所を `PATH` に補って実行する。
  *
  * @param code - TikZ コード。
  * @param options - レンダラー設定オプション。
@@ -166,13 +192,16 @@ ${code}
   try {
     fs.writeFileSync(texFile, texSource, "utf-8");
 
+    /** 外部コマンドに渡す環境変数。 */
+    const env = createTexEnv();
+
     /** 外部コマンドを Promise 化して実行するヘルパー関数。 */
     const execPromise = (cmd: string, args: string[], cwd: string, timeout: number) => {
       return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
         execFile(
           cmd,
           args,
-          { cwd, timeout },
+          { cwd, timeout, env },
           (error: Error | null, stdout: string, stderr: string) => {
             if (error) {
               reject(error);
