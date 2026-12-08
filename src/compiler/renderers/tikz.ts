@@ -1,5 +1,6 @@
 import { requestUrl } from "obsidian";
 import { AppPlatform } from "../../utils/platform";
+import { sanitizeSvg } from "../sanitize";
 import type { TikzRenderOptions } from "../types";
 import type { components } from "../../types/tikz-api";
 
@@ -228,6 +229,8 @@ export const tikzEngine = {
 
 /**
  * TikZ コードを SVG に変換する（キャッシュ・プラットフォーム判定・ハイブリッドフォールバック対応）。
+ * 得られた SVG は、`sanitizeSvg` でサニタイズしてから返す。
+ * サニタイズの結果に `<svg>` 要素が無い場合は、エラー表示を返し、キャッシュしない。
  *
  * @param code - TikZ コード。
  * @param options - レンダラー設定オプション。
@@ -273,8 +276,15 @@ export async function renderTikzToSvg(
       svg = await tikzEngine.renderRemote(code, options);
     }
 
+    /** サニタイズした SVG 文字列。 */
+    const sanitizedSvg = sanitizeSvg(svg);
+    // 描画に成功した結果でも SVG とは限らず、サニタイズで全体が除かれる場合もある。
+    if (!/<svg[\s>]/.test(sanitizedSvg)) {
+      throw new Error("Invalid SVG output: missing <svg> element.");
+    }
+
     /** コンテナでラップされた SVG HTML。 */
-    const wrappedHtml = `<div class="md2pdf-tikz-container" align="center">${svg}</div>`;
+    const wrappedHtml = `<div class="md2pdf-tikz-container" align="center">${sanitizedSvg}</div>`;
     tikzCache.set(cacheKey, wrappedHtml);
     return wrappedHtml;
   } catch (error) {

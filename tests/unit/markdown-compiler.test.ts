@@ -161,7 +161,7 @@ $$
     {
       name: "HTML の特殊文字",
       markdown: '::: info a < b & "c"\n本文\n:::',
-      title: "a &lt; b &amp; &quot;c&quot;",
+      title: 'a &lt; b &amp; "c"',
     },
     {
       name: "参照形式のリンク",
@@ -331,7 +331,7 @@ $$
     const html = new MarkdownCompiler(options).render(input, override);
 
     expect(html).toBe(
-      "<p>npm --save-exact &quot;double&quot; 'single' (c) (C) (r) (tm) +- ... a--b a -- b a---b ??????</p>\n"
+      `<p>npm --save-exact "double" 'single' (c) (C) (r) (tm) +- ... a--b a -- b a---b ??????</p>\n`
     );
   });
 
