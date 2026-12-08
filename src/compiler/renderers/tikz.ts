@@ -69,6 +69,25 @@ export function resolveTikzServerUrl(serverUrl?: string): string | undefined {
 }
 
 /**
+ * tex-tikz-server の描画 API に送るリクエストヘッダーを組み立てる。
+ *
+ * @param apiKey - 設定された API キー。空白を除いて空の場合は送らない。
+ * @returns JSON の本文を送るためのヘッダー。API キーは `X-API-Key` に入れる。
+ */
+export function buildTikzRequestHeaders(apiKey?: string): Record<string, string> {
+  /** HTTP リクエストヘッダー。 */
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+
+  if (apiKey && apiKey.trim() !== "") {
+    headers["X-API-Key"] = apiKey.trim();
+  }
+
+  return headers;
+}
+
+/**
  * リモートの tex-tikz-server API を呼び出して TikZ を SVG に変換する。
  *
  * @param code - TikZ コード。
@@ -90,15 +109,6 @@ export async function renderTikzRemote(
   /** リクエストタイムアウト時間 (ms)。 */
   const timeoutMs = options.timeoutMs ?? 10000;
 
-  /** HTTP リクエストヘッダー。 */
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-
-  if (options.apiKey && options.apiKey.trim() !== "") {
-    headers["X-API-Key"] = options.apiKey.trim();
-  }
-
   /** API リクエストボディ。 */
   const requestBody: components["schemas"]["RenderTikzRequest"] = {
     code,
@@ -111,7 +121,7 @@ export async function renderTikzRemote(
   const response = await requestUrl({
     url: endpoint,
     method: "POST",
-    headers,
+    headers: buildTikzRequestHeaders(options.apiKey),
     body: JSON.stringify(requestBody),
     throw: false,
   });

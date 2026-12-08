@@ -1,10 +1,19 @@
 import { type App, Notice, PluginSettingTab, Setting, requestUrl } from "obsidian";
-import { TIKZ_SERVER_UNSET_MESSAGE, resolveTikzServerUrl } from "../compiler/renderers/tikz";
+import {
+  TIKZ_SERVER_UNSET_MESSAGE,
+  buildTikzRequestHeaders,
+  resolveTikzServerUrl,
+} from "../compiler/renderers/tikz";
 import type Md2PdfPlugin from "../main";
 import type { HighlightTheme, MarkdownTheme, PdfOrientation, PdfPaperFormat } from "./types";
 import type { components } from "../types/tikz-api";
 
 type HealthResponse = components["schemas"]["HealthResponse"];
+/** 接続テストで送る描画の要求。`timeout_ms` は省略し、サーバーの期限に任せる。 */
+type ConnectionTestRequest = Pick<components["schemas"]["RenderTikzRequest"], "code" | "format">;
+
+/** 接続テストで描画させる最小の TikZ。ノートの内容は送らない。 */
+const CONNECTION_TEST_TIKZ_CODE = "\\begin{tikzpicture}\\draw (0,0) -- (1,0);\\end{tikzpicture}";
 
 /** obsidian-md2pdf プラグインの設定画面タブ。 */
 export class Md2PdfSettingTab extends PluginSettingTab {
@@ -59,7 +68,7 @@ export class Md2PdfSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("サーバー接続テスト")
       .setDesc(
-        "設定されたサーバーの /health エンドポイントにリクエストを送信して疎通確認を行います。"
+        "サーバーに接続できることを確認した後、テスト用の小さな図を描画して API キーを確認します。"
       )
       .addButton((button) =>
         button
@@ -392,7 +401,14 @@ export class Md2PdfSettingTab extends PluginSettingTab {
   }
 
   /**
-   * TikZ サーバーへの疎通確認 (GET /health) を実行する。
+   * TikZ サーバーの接続テストを実行し、結果を通知する。
+   *
+   * 次の 2 段で確かめる。
+   *
+   * 1. `GET /health` で疎通と版を確かめる。サーバーはこの宛先の認証を省くため、API キーは送らない。
+   * 2. 最小の TikZ を描画させ、API キーが受け付けられることを確かめる。
+   *
+   * サーバーへ要求を送るため、利用者の操作で呼び出すこと。
    *
    * @param button - 操作元のボタンコンポーネント。
    */
@@ -406,29 +422,42 @@ export class Md2PdfSettingTab extends PluginSettingTab {
       return;
     }
 
-    const healthUrl = `${serverUrl}/health`;
-
     button.setDisabled(true);
     button.setButtonText("テスト中...");
 
     try {
-      const headers: Record<string, string> = {};
-      if (this.plugin.settings.tikz.apiKey) {
-        headers["Authorization"] = `Bearer ${this.plugin.settings.tikz.apiKey}`;
-      }
-
-      const response = await requestUrl({
-        url: healthUrl,
+      const health = await requestUrl({
+        url: `${serverUrl}/health`,
         method: "GET",
-        headers,
+        throw: false,
       });
 
-      if (response.status === 200) {
-        const body = response.json as Partial<HealthResponse> | undefined;
-        const version = body?.version ? ` (v${body.version})` : "";
+      if (health.status !== 200) {
+        new Notice(`TikZ サーバー接続失敗: ステータスコード ${health.status}。`);
+        return;
+      }
+
+      const body = health.json as Partial<HealthResponse> | undefined;
+      const version = body?.version ? ` (v${body.version})` : "";
+
+      const requestBody: ConnectionTestRequest = {
+        code: CONNECTION_TEST_TIKZ_CODE,
+        format: "svg",
+      };
+      const render = await requestUrl({
+        url: `${serverUrl}/api/v1/render/tikz`,
+        method: "POST",
+        headers: buildTikzRequestHeaders(this.plugin.settings.tikz.apiKey),
+        body: JSON.stringify(requestBody),
+        throw: false,
+      });
+
+      if (render.status === 200) {
         new Notice(`TikZ サーバーに接続成功しました${version}。`);
+      } else if (render.status === 401) {
+        new Notice("TikZ サーバー接続失敗: API キーが無効か、入力されていません。");
       } else {
-        new Notice(`TikZ サーバー接続失敗: ステータスコード ${response.status}。`);
+        new Notice(`TikZ サーバー接続失敗: テスト描画のステータスコード ${render.status}。`);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "通信エラー";

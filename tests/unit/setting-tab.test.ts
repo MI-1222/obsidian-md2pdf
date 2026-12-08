@@ -103,7 +103,22 @@ describe("Md2PdfSettingTab", () => {
       expect(buttonMock.setButtonText).not.toHaveBeenCalled();
     });
 
-    it("サーバーへの接続が成功した場合はバージョン情報付きの Notice を表示する。", async () => {
+    /**
+     * `requestUrl` の応答を作る。
+     *
+     * @param status - ステータスコード。
+     * @param json - 応答の本文。
+     * @returns モックの応答。
+     */
+    const createResponse = (status: number, json: unknown) => ({
+      status,
+      headers: {},
+      arrayBuffer: new ArrayBuffer(0),
+      json,
+      text: JSON.stringify(json),
+    });
+
+    it("疎通の確認の後、X-API-Key を付けて描画を要求し、成功を通知する。", async () => {
       plugin.settings.tikz.serverUrl = " https://tikz.example.com// ";
       plugin.settings.tikz.apiKey = "secret-token";
 
@@ -112,28 +127,65 @@ describe("Md2PdfSettingTab", () => {
         setButtonText: vi.fn(),
       };
 
-      const requestUrlSpy = vi.mocked(requestUrl).mockResolvedValueOnce({
-        status: 200,
-        headers: {},
-        arrayBuffer: new ArrayBuffer(0),
-        json: { status: "ok", version: "0.0.2" },
-        text: '{"status":"ok","version":"0.0.2"}',
-      });
+      vi.mocked(requestUrl)
+        .mockResolvedValueOnce(createResponse(200, { status: "ok", version: "0.0.2" }))
+        .mockResolvedValueOnce(createResponse(200, { status: "success", svg: "<svg></svg>" }));
 
       await settingTab.testTikzServerConnection(buttonMock);
 
-      expect(requestUrlSpy).toHaveBeenCalledWith({
+      expect(requestUrl).toHaveBeenCalledTimes(2);
+      expect(requestUrl).toHaveBeenNthCalledWith(1, {
         url: "https://tikz.example.com/health",
         method: "GET",
-        headers: {
-          Authorization: "Bearer secret-token",
-        },
+        throw: false,
       });
+      expect(requestUrl).toHaveBeenNthCalledWith(2, {
+        url: "https://tikz.example.com/api/v1/render/tikz",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-Key": "secret-token",
+        },
+        body: JSON.stringify({
+          code: "\\begin{tikzpicture}\\draw (0,0) -- (1,0);\\end{tikzpicture}",
+          format: "svg",
+        }),
+        throw: false,
+      });
+      expect(Notice).toHaveBeenCalledWith("TikZ サーバーに接続成功しました (v0.0.2)。");
 
       expect(buttonMock.setDisabled).toHaveBeenCalledWith(true);
       expect(buttonMock.setDisabled).toHaveBeenLastCalledWith(false);
       expect(buttonMock.setButtonText).toHaveBeenCalledWith("テスト中...");
       expect(buttonMock.setButtonText).toHaveBeenLastCalledWith("接続テストを実行");
+    });
+
+    it.each([
+      {
+        status: 401,
+        message: "TikZ サーバー接続失敗: API キーが無効か、入力されていません。",
+      },
+      {
+        status: 500,
+        message: "TikZ サーバー接続失敗: テスト描画のステータスコード 500。",
+      },
+    ])("描画の要求が $status なら、失敗を通知する。", async ({ status, message }) => {
+      plugin.settings.tikz.serverUrl = "https://tikz.example.com";
+      plugin.settings.tikz.apiKey = "wrong-token";
+      const buttonMock = {
+        setDisabled: vi.fn(),
+        setButtonText: vi.fn(),
+      };
+
+      vi.mocked(requestUrl)
+        .mockResolvedValueOnce(createResponse(200, { status: "ok", version: "0.0.2" }))
+        .mockResolvedValueOnce(createResponse(status, { status: "error" }));
+
+      await settingTab.testTikzServerConnection(buttonMock);
+
+      expect(Notice).toHaveBeenCalledTimes(1);
+      expect(Notice).toHaveBeenCalledWith(message);
+      expect(buttonMock.setDisabled).toHaveBeenLastCalledWith(false);
     });
 
     it("サーバーがエラー応答 (500) を返した場合はエラーステータスの Notice を表示する。", async () => {
@@ -155,6 +207,9 @@ describe("Md2PdfSettingTab", () => {
 
       await settingTab.testTikzServerConnection(buttonMock);
 
+      // 疎通を確認できない場合は、描画を要求しない。
+      expect(requestUrl).toHaveBeenCalledTimes(1);
+      expect(Notice).toHaveBeenCalledWith("TikZ サーバー接続失敗: ステータスコード 500。");
       expect(buttonMock.setDisabled).toHaveBeenLastCalledWith(false);
       expect(buttonMock.setButtonText).toHaveBeenLastCalledWith("接続テストを実行");
     });

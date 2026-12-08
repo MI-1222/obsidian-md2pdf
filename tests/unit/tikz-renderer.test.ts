@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import { requestUrl } from "obsidian";
 import {
+  buildTikzRequestHeaders,
   renderTikzLocal,
   renderTikzRemote,
   renderTikzToSvg,
@@ -590,6 +591,23 @@ Plain text
       expect(html).toContain("<pre><code");
       expect(html).toContain("Plain text");
       expect(requestUrl).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("buildTikzRequestHeaders", () => {
+  it.each([
+    { name: "未指定", apiKey: undefined },
+    { name: "空文字", apiKey: "" },
+    { name: "空白のみ", apiKey: "   " },
+  ])("API キーが$nameなら X-API-Key を付けない。", ({ apiKey }) => {
+    expect(buildTikzRequestHeaders(apiKey)).toEqual({ "Content-Type": "application/json" });
+  });
+
+  it("API キーの前後の空白を除いて X-API-Key に入れる。", () => {
+    expect(buildTikzRequestHeaders(" secret-key ")).toEqual({
+      "Content-Type": "application/json",
+      "X-API-Key": "secret-key",
     });
   });
 });
