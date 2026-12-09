@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { App, Notice, requestUrl, type PluginManifest } from "obsidian";
 import Md2PdfPlugin from "@/main";
-import { Md2PdfSettingTab } from "@/settings";
+import { HIGHLIGHT_THEMES, MARKDOWN_THEMES, Md2PdfSettingTab } from "@/settings";
 
 // 通知の文面を検査するため、`Notice` を呼び出しの記録が残る関数に差し替える。
 vi.mock("obsidian", async (importOriginal) => ({
@@ -53,6 +53,22 @@ describe("Md2PdfSettingTab", () => {
 
     const buttons = settingTab.containerEl.querySelectorAll("button");
     expect(buttons.length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["Markdown テーマ", MARKDOWN_THEMES],
+    ["シンタックスハイライト テーマ", HIGHLIGHT_THEMES],
+  ])("%s の選択肢が型の一覧のすべての値を含む。", (settingName, themes) => {
+    settingTab.display();
+
+    const item = Array.from(settingTab.containerEl.querySelectorAll(".setting-item")).find(
+      (el) => el.querySelector(".setting-item-name")?.textContent === settingName
+    );
+    const values = Array.from(item?.querySelectorAll("select option") ?? []).map(
+      (option) => (option as HTMLOptionElement).value
+    );
+
+    expect(values).toEqual(expect.arrayContaining([...themes]));
   });
 
   it("TikZ サーバー URL の変更時に設定が更新され、saveSettings が呼び出される。", async () => {

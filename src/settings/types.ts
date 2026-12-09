@@ -24,11 +24,17 @@ export interface PdfMarginSettings {
   left: string;
 }
 
+/** サポートされている用紙フォーマットの一覧。 */
+export const PDF_PAPER_FORMATS = ["A4", "A3", "Letter", "Legal", "Tabloid"] as const;
+
 /** サポートされている用紙フォーマット。 */
-export type PdfPaperFormat = "A4" | "A3" | "Letter" | "Legal" | "Tabloid";
+export type PdfPaperFormat = (typeof PDF_PAPER_FORMATS)[number];
+
+/** サポートされているページの向きの一覧。 */
+export const PDF_ORIENTATIONS = ["portrait", "landscape"] as const;
 
 /** サポートされているページの向き。 */
-export type PdfOrientation = "portrait" | "landscape";
+export type PdfOrientation = (typeof PDF_ORIENTATIONS)[number];
 
 /** PDF レイアウトおよび印刷オプション設定。 */
 export interface PdfLayoutSettings {
@@ -48,11 +54,23 @@ export interface PdfLayoutSettings {
   footerTemplate: string;
 }
 
+/** Markdown ドキュメントのテーマ種別の一覧。 */
+export const MARKDOWN_THEMES = [
+  "github-light",
+  "github-dark",
+  "tomorrow",
+  "default",
+  "custom",
+] as const;
+
 /** Markdown ドキュメントのテーマ種別。 */
-export type MarkdownTheme = "github-light" | "github-dark" | "tomorrow" | "default" | "custom";
+export type MarkdownTheme = (typeof MARKDOWN_THEMES)[number];
+
+/** シンタックスハイライトのテーマ種別の一覧。 */
+export const HIGHLIGHT_THEMES = ["github", "atom-one-dark", "tomorrow", "default"] as const;
 
 /** シンタックスハイライトのテーマ種別。 */
-export type HighlightTheme = "github" | "atom-one-dark" | "tomorrow" | "default";
+export type HighlightTheme = (typeof HIGHLIGHT_THEMES)[number];
 
 /** ドキュメントスタイルおよびパース設定。 */
 export interface StyleSettings {

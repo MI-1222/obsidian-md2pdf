@@ -138,6 +138,51 @@ describe("Plugin Commands, Context Menus & Ribbon Integration", () => {
     });
   });
 
+  describe("クイック書き出しの失敗", () => {
+    /** 観測した未処理の拒否。 */
+    let unhandled: unknown[] = [];
+    /** 未処理の拒否を記録するリスナー。 */
+    const recordUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+
+    beforeEach(() => {
+      unhandled = [];
+      process.on("unhandledRejection", recordUnhandled);
+    });
+
+    afterEach(() => {
+      process.off("unhandledRejection", recordUnhandled);
+    });
+
+    it("exportFileQuick が拒否しても、コマンドの実行は未処理の拒否にならない。", async () => {
+      await plugin.onload();
+      mockApp.workspace.getActiveFile = vi.fn().mockReturnValue(mockMarkdownFile);
+      // vi.fn は返した Promise に処理を付けて拒否を隠すため、素の関数で差し替える。
+      /** exportFileQuick に渡されたファイル。 */
+      const calledFiles: TFile[] = [];
+      plugin.exportFileQuick = (file: TFile) => {
+        calledFiles.push(file);
+        return Promise.reject(new Error("notified failure"));
+      };
+
+      /** モックプラグイン内部状態。 */
+      const pluginInternal = plugin as unknown as {
+        commands: { id: string; checkCallback: Function }[];
+      };
+      /** クイックコマンド。 */
+      const quickCommand = pluginInternal.commands.find(
+        (c) => c.id === "export-active-note-to-pdf-quick"
+      );
+
+      expect(quickCommand?.checkCallback(false)).toBe(true);
+      expect(calledFiles).toEqual([mockMarkdownFile]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(unhandled).toEqual([]);
+    });
+  });
+
   describe("exportFileQuick", () => {
     it("現在の設定で即座にコンパイル・PDF 生成・Vault 保存を行う。", async () => {
       const compileSpy = vi

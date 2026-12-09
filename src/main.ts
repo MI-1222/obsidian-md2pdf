@@ -8,8 +8,7 @@ import {
   TAbstractFile,
   TFile,
 } from "obsidian";
-import { DEFAULT_SETTINGS, Md2PdfSettingTab, type Md2PdfSettings } from "./settings";
-import { deepMerge } from "./utils/object";
+import { Md2PdfSettingTab, resolveSettings, type Md2PdfSettings } from "./settings";
 import { PdfExportModal } from "./ui/export-modal";
 import { MarkdownCompiler } from "./compiler/markdown-compiler";
 import { collectVaultResources } from "./compiler/vault-resources";
@@ -24,7 +23,7 @@ import { createVaultFileSource } from "./utils/vault-file-source";
 /** Obsidian Markdown to PDF エクスポートプラグインのエントリポイントクラス。 */
 export default class Md2PdfPlugin extends Plugin {
   /** プラグインの設定データ。 */
-  settings: Md2PdfSettings = DEFAULT_SETTINGS;
+  settings: Md2PdfSettings = resolveSettings(undefined);
 
   /** プラグインの初期化処理を実行する。 */
   async onload(): Promise<void> {
@@ -43,11 +42,11 @@ export default class Md2PdfPlugin extends Plugin {
     clearTikzCache();
   }
 
-  /** 保存済み設定を読み込み、デフォルト設定とディープマージして保持する。 */
+  /** 保存済み設定を読み込み、デフォルト設定で補って検証し、保持する。 */
   async loadSettings(): Promise<void> {
     /** ロードされた設定データ。 */
     const loadedData = (await this.loadData()) as unknown;
-    this.settings = deepMerge(DEFAULT_SETTINGS, loadedData);
+    this.settings = resolveSettings(loadedData);
   }
 
   /** 現在の設定を永続ストレージに保存する。 */
@@ -107,7 +106,8 @@ export default class Md2PdfPlugin extends Plugin {
         if (checking) {
           return true;
         }
-        this.exportFileQuick(file);
+        // 失敗は exportFileQuick が通知済みのため、ここでは未処理の拒否にしないだけにする。
+        void this.exportFileQuick(file).catch(() => {});
         return true;
       },
     });

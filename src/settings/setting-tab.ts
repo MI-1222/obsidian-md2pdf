@@ -7,6 +7,7 @@ import {
   resolveTikzServerUrl,
 } from "../compiler/renderers/tikz";
 import type Md2PdfPlugin from "../main";
+import { HIGHLIGHT_THEME_OPTIONS, MARKDOWN_THEME_OPTIONS } from "./theme-options";
 import type { HighlightTheme, MarkdownTheme, PdfOrientation, PdfPaperFormat } from "./types";
 import type { components } from "../types/tikz-api";
 
@@ -281,41 +282,28 @@ export class Md2PdfSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Markdown テーマ")
       .setDesc("ドキュメント本文に適用する CSS テーマを選択します。")
-      .addDropdown((dropdown) => {
-        const themes: Record<MarkdownTheme, string> = {
-          "github-light": "GitHub Light",
-          "github-dark": "GitHub Dark",
-          tomorrow: "Tomorrow",
-          default: "Default",
-          custom: "Custom",
-        };
+      .addDropdown((dropdown) =>
         dropdown
-          .addOptions(themes)
+          .addOptions(MARKDOWN_THEME_OPTIONS)
           .setValue(this.plugin.settings.style.theme)
           .onChange(async (value) => {
             this.plugin.settings.style.theme = value as MarkdownTheme;
             await this.plugin.saveSettings();
-          });
-      });
+          })
+      );
 
     new Setting(containerEl)
       .setName("シンタックスハイライト テーマ")
       .setDesc("コードブロックのシンタックスハイライトテーマを選択します。")
-      .addDropdown((dropdown) => {
-        const highlightThemes: Record<HighlightTheme, string> = {
-          github: "GitHub",
-          "atom-one-dark": "Atom One Dark",
-          tomorrow: "Tomorrow",
-          default: "Default",
-        };
+      .addDropdown((dropdown) =>
         dropdown
-          .addOptions(highlightThemes)
+          .addOptions(HIGHLIGHT_THEME_OPTIONS)
           .setValue(this.plugin.settings.style.highlightTheme)
           .onChange(async (value) => {
             this.plugin.settings.style.highlightTheme = value as HighlightTheme;
             await this.plugin.saveSettings();
-          });
-      });
+          })
+      );
 
     new Setting(containerEl)
       .setName("改行を改行タグ (<br>) に変換")

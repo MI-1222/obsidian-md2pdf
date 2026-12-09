@@ -7,6 +7,7 @@ import type {
   PdfPaperFormat,
   Md2PdfSettings,
 } from "../settings/types";
+import { HIGHLIGHT_THEME_OPTIONS, MARKDOWN_THEME_OPTIONS } from "../settings/theme-options";
 import { MarkdownCompiler } from "../compiler/markdown-compiler";
 import { collectVaultResources } from "../compiler/vault-resources";
 import { generateHtmlDocument } from "../styles/css-builder";
@@ -195,12 +196,7 @@ export class PdfExportModal extends Modal {
       .setDesc("Base document theme.")
       .addDropdown((dropdown) =>
         dropdown
-          .addOptions({
-            "github-light": "GitHub Light",
-            "github-dark": "GitHub Dark",
-            tomorrow: "Tomorrow",
-            default: "Default",
-          })
+          .addOptions(MARKDOWN_THEME_OPTIONS)
           .setValue(this.theme)
           .onChange((value) => {
             this.theme = value as MarkdownTheme;
@@ -212,12 +208,7 @@ export class PdfExportModal extends Modal {
       .setDesc("Syntax highlighting theme for code blocks.")
       .addDropdown((dropdown) =>
         dropdown
-          .addOptions({
-            github: "GitHub",
-            "atom-one-dark": "Atom One Dark",
-            tomorrow: "Tomorrow",
-            default: "Default",
-          })
+          .addOptions(HIGHLIGHT_THEME_OPTIONS)
           .setValue(this.highlightTheme)
           .onChange((value) => {
             this.highlightTheme = value as HighlightTheme;

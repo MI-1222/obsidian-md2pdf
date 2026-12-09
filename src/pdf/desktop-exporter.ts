@@ -192,14 +192,19 @@ export async function generateDesktopPdf(
   /** レンダリング安定待機ミリ秒。 */
   const renderDelayMs = options.renderDelayMs ?? 200;
 
+  /**
+   * ロード待機のタイムアウトタイマー。
+   * loadURL が先に失敗した場合でも止められるよう、後始末で解除する。
+   */
+  let loadTimer: ReturnType<typeof setTimeout> | undefined;
+
   try {
     /** ページロード処理の完了待機プロミス。 */
     const loadPromise = new Promise<void>((resolve, reject) => {
       /** ロード成否フラグ。 */
       let isSettled = false;
 
-      /** タイムアウトタイマー。 */
-      const timer = setTimeout(() => {
+      loadTimer = setTimeout(() => {
         if (!isSettled) {
           isSettled = true;
           reject(
@@ -211,7 +216,7 @@ export async function generateDesktopPdf(
       win.webContents.once("did-finish-load", () => {
         if (!isSettled) {
           isSettled = true;
-          clearTimeout(timer);
+          clearTimeout(loadTimer);
           resolve();
         }
       });
@@ -219,7 +224,7 @@ export async function generateDesktopPdf(
       win.webContents.once("did-fail-load", (_event, errorCode, errorDescription) => {
         if (!isSettled) {
           isSettled = true;
-          clearTimeout(timer);
+          clearTimeout(loadTimer);
           reject(
             new Error(
               `HTML のロードに失敗しました (エラーコード: ${errorCode}, 説明: ${errorDescription})。`
@@ -228,6 +233,10 @@ export async function generateDesktopPdf(
         }
       });
     });
+
+    // loadURL が先に失敗すると loadPromise は待たれないまま拒否されうる。
+    // 拒否の通知は loadURL の例外が担うため、ここでは未処理の拒否にしないだけにする。
+    loadPromise.catch(() => {});
 
     await win.loadURL(loadUrl);
     await loadPromise;
@@ -251,6 +260,7 @@ export async function generateDesktopPdf(
     const pdfData = await win.webContents.printToPDF(printOptions);
     return new Uint8Array(pdfData);
   } finally {
+    clearTimeout(loadTimer);
     if (shouldRevokeUrl && typeof URL.revokeObjectURL === "function") {
       URL.revokeObjectURL(loadUrl);
     }

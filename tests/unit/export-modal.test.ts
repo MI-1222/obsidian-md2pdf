@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { PdfExportModal, type Md2PdfPluginLike } from "../../src/ui/export-modal";
 import { DEFAULT_SETTINGS } from "../../src/settings/defaults";
+import { HIGHLIGHT_THEMES, MARKDOWN_THEMES } from "../../src/settings/types";
 import { App, TFile } from "obsidian";
 import * as compilerModule from "../../src/compiler/markdown-compiler";
 import * as desktopExporterModule from "../../src/pdf/desktop-exporter";
@@ -60,6 +61,43 @@ describe("PdfExportModal", () => {
 
       expect(modal.titleEl.textContent).toBe("PDF Export: MyNote");
       expect(modal.contentEl.children.length).toBeGreaterThan(0);
+    });
+
+    /**
+     * 開いたモーダルから、設定名に対応するドロップダウンの選択肢の値と選択中の値を取り出す。
+     *
+     * @param settingName - 設定項目の名前。
+     */
+    const readDropdown = (settingName: string): { values: string[]; selected: string } => {
+      const modal = new PdfExportModal(mockPlugin, mockFile);
+      modal.onOpen();
+      const item = Array.from(modal.contentEl.querySelectorAll(".setting-item")).find(
+        (el) => el.querySelector(".setting-item-name")?.textContent === settingName
+      );
+      const select = item?.querySelector("select");
+      if (!select) throw new Error(`${settingName} のドロップダウンが見つかりません。`);
+      return {
+        values: Array.from(select.options).map((option) => option.value),
+        selected: select.value,
+      };
+    };
+
+    it("Markdown テーマの選択肢が MarkdownTheme のすべての値を含む。", () => {
+      const { values } = readDropdown("Markdown theme");
+
+      expect(values).toEqual(expect.arrayContaining([...MARKDOWN_THEMES]));
+    });
+
+    it("コードハイライトテーマの選択肢が HighlightTheme のすべての値を含む。", () => {
+      const { values } = readDropdown("Code highlight theme");
+
+      expect(values).toEqual(expect.arrayContaining([...HIGHLIGHT_THEMES]));
+    });
+
+    it("設定のテーマが custom のとき、モーダルでも custom が選択された状態で開く。", () => {
+      mockPlugin.settings.style.theme = "custom";
+
+      expect(readDropdown("Markdown theme").selected).toBe("custom");
     });
   });
 
