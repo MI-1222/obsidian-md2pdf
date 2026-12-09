@@ -14,13 +14,21 @@ function createFile(path: string): any {
   return new (TFile as any)(path);
 }
 
-/** 指定した内容のファイルを持つ App を作る。 */
-function createApp(files: Record<string, string>) {
+/** 指定した内容のファイルと、リンクの検索の結果を持つ App を作る。 */
+function createApp(files: Record<string, string>, links: Record<string, string> = {}) {
   const app = new App() as any;
   const read = vi.fn(async (file: { path: string }) => files[file.path]);
   app.vault.read = read;
   app.vault.getAbstractFileByPath = (path: string) => (path in files ? createFile(path) : null);
-  return { app, read };
+  const readBinary = vi.fn(
+    async (file: { path: string }) => new TextEncoder().encode(files[file.path]).buffer
+  );
+  app.vault.readBinary = readBinary;
+  const findLink = vi.fn((linkpath: string, _sourcePath: string) =>
+    linkpath in links ? createFile(links[linkpath]) : null
+  );
+  app.metadataCache.getFirstLinkpathDest = findLink;
+  return { app, read, readBinary, findLink };
 }
 
 /** 即時の書き出しとモーダルの書き出し。 */
@@ -43,18 +51,18 @@ const EXPORT_PATHS: [string, (app: any) => Promise<unknown>][] = [
   ],
 ];
 
-describe.each(EXPORT_PATHS)("%sのインクルード", (_name, runExport) => {
+describe.each(EXPORT_PATHS)("%sの Vault のファイル", (_name, runExport) => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
   /** 書き出して、PDF の生成に渡った HTML の本文と、読んだファイルのパスを返す。 */
-  async function exportNote(files: Record<string, string>) {
+  async function exportNote(files: Record<string, string>, links?: Record<string, string>) {
     const generate = vi
       .spyOn(desktopExporterModule, "generateDesktopPdf")
       .mockResolvedValue(new Uint8Array([0x25, 0x50, 0x44, 0x46]));
     vi.spyOn(pdfSaverModule, "savePdfToVault").mockResolvedValue("notes/Guide.pdf");
-    const { app, read } = createApp(files);
+    const { app, read, readBinary, findLink } = createApp(files, links);
 
     await runExport(app);
 
@@ -62,6 +70,8 @@ describe.each(EXPORT_PATHS)("%sのインクルード", (_name, runExport) => {
     return {
       body: html.slice(html.indexOf("<body")),
       readPaths: read.mock.calls.map(([file]) => file.path),
+      imagePaths: readBinary.mock.calls.map(([file]) => file.path),
+      linkSearches: findLink.mock.calls,
     };
   }
 
@@ -109,5 +119,43 @@ describe.each(EXPORT_PATHS)("%sのインクルード", (_name, runExport) => {
 
     expect(body).toContain('class="md2pdf-include-error"');
     expect(body).toContain("<p>後の本文</p>");
+  });
+
+  it("相対パスの画像と、インクルード先の画像を data URL にすることに成功。", async () => {
+    const { body, imagePaths, linkSearches } = await exportNote({
+      [NOTE_PATH]: "![a](<添付 画像/図.png>)\n\n!!!include(parts/a.md)!!!",
+      "notes/parts/a.md": "![b](b.svg)",
+      "notes/添付 画像/図.png": "png",
+      "notes/b.svg": "<svg/>",
+    });
+
+    expect(body).toContain(`src="data:image/png;base64,${btoa("png")}"`);
+    expect(body).toContain(`src="data:image/svg+xml;base64,${btoa("<svg/>")}"`);
+    expect(imagePaths).toEqual(["notes/添付 画像/図.png", "notes/b.svg"]);
+    expect(linkSearches).toEqual([
+      ["添付 画像/図.png", NOTE_PATH],
+      ["b.svg", NOTE_PATH],
+    ]);
+  });
+
+  it("リンクの検索で見つけた、別のフォルダの画像を data URL にすることに成功。", async () => {
+    const { body, imagePaths } = await exportNote(
+      { [NOTE_PATH]: "![a](pic.png)", "attachments/pic.png": "png" },
+      { "pic.png": "attachments/pic.png" }
+    );
+
+    expect(body).toContain(`src="data:image/png;base64,${btoa("png")}"`);
+    expect(imagePaths).toEqual(["attachments/pic.png"]);
+  });
+
+  it("外部の URL を検索せず、見つからない画像とともに変えないことに成功。", async () => {
+    const { body, imagePaths, linkSearches } = await exportNote({
+      [NOTE_PATH]: "![a](https://example.com/x.png)\n\n![b](none.png)",
+    });
+
+    expect(body).toContain('src="https://example.com/x.png"');
+    expect(body).toContain('src="none.png"');
+    expect(imagePaths).toEqual([]);
+    expect(linkSearches).toEqual([["none.png", NOTE_PATH]]);
   });
 });

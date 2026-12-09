@@ -185,17 +185,18 @@ export default class Md2PdfPlugin extends Plugin {
       /** 1. Markdown 読み込み */
       const markdownContent = await this.app.vault.read(file);
 
-      /** インクルード先の内容。変換は同期のため、先に読み込む。 */
+      /** インクルード先と画像の内容。変換は同期のため、先に読み込む。 */
       const resources = await collectVaultResources(
         markdownContent,
         file.path,
-        createVaultFileSource(this.app.vault)
+        createVaultFileSource(this.app, file.path)
       );
 
       /** 2. HTML コンパイル */
       const compiler = new MarkdownCompiler({
         breaks: this.settings.style.breaks,
         fileReader: resources.readInclude,
+        imageResolver: resources.findImage,
         tikz: {
           serverUrl: this.settings.tikz.serverUrl,
           apiKey: this.settings.tikz.apiKey,

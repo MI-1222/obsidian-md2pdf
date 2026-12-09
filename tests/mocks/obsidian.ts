@@ -76,6 +76,11 @@ export class App {
     },
     read: async (_file: TFile) => "# Sample Markdown",
     getAbstractFileByPath: (_path: string): TFile | null => null,
+    readBinary: async (_file: TFile): Promise<ArrayBuffer> => new ArrayBuffer(0),
+  };
+
+  metadataCache = {
+    getFirstLinkpathDest: (_linkpath: string, _sourcePath: string): TFile | null => null,
   };
 
   workspace = {
@@ -515,3 +520,13 @@ export function normalizePath(path: string): string {
 
 /** Obsidian requireApiVersion 関数のモック。既定はすべての版を満たす。 */
 export const requireApiVersion = vi.fn((_version: string): boolean => true);
+
+/**
+ * Obsidian arrayBufferToBase64 関数のモック。
+ *
+ * @param buffer - 対象のバイト列。
+ * @returns Base64 の文字列。
+ */
+export function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  return Buffer.from(buffer).toString("base64");
+}

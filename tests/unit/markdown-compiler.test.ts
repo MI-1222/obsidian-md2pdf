@@ -682,3 +682,36 @@ describe("stripFrontmatter", () => {
     expect(stripFrontmatter(input)).toBe(input);
   });
 });
+
+describe("imageResolver", () => {
+  /** 画像の `src` を data URL にする解決関数。`none.png` は解決しない。 */
+  const imageResolver = (src: string) =>
+    src === "none.png" ? undefined : "data:image/svg+xml;base64,PHN2Zy8+";
+
+  /** 変換の出力にある、画像の `src` の一覧。 */
+  function renderSources(markdown: string): (string | null)[] {
+    const template = document.createElement("template");
+    template.innerHTML = new MarkdownCompiler({ imageResolver }).render(markdown);
+    return Array.from(template.content.querySelectorAll("img"), (img) => img.getAttribute("src"));
+  }
+
+  it.each([
+    ["インラインの画像", "![a](x.svg)"],
+    ["参照形式の画像", "![a][ref]\n\n[ref]: x.svg"],
+    ["リンクの中の画像", "[![a](x.svg)](https://example.com)"],
+    ["コンテナの題名の画像", "::: info ![a](x.svg)\n本文\n:::"],
+  ])("%sの src を差し替え、サニタイズの後も残すことに成功。", (_name, markdown) => {
+    expect(renderSources(markdown)).toEqual(["data:image/svg+xml;base64,PHN2Zy8+"]);
+  });
+
+  it.each([
+    ["解決しない画像", "none.png", "none.png"],
+    ["差し替えた画像", "x.svg", "data:image/svg+xml;base64,PHN2Zy8+"],
+  ])("%sの代替の文字と題名を残すことに成功。", (_name, src, expected) => {
+    const html = new MarkdownCompiler({ imageResolver }).render(`![代替](${src} "題")`);
+
+    expect(html).toContain(`src="${expected}"`);
+    expect(html).toContain('alt="代替"');
+    expect(html).toContain('title="題"');
+  });
+});

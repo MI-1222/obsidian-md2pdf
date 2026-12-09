@@ -410,6 +410,7 @@ export class MarkdownCompiler {
    * - タスクリスト / チェックボックス (- [ ] / - [x])
    * - 文書の中で重複しない見出しアンカー ID。
    * - 題名付きのカスタムコンテナ (::: warning 等)
+   * - `imageResolver` による画像の `src` の差し替え。
    * - Mermaid / PlantUML / TikZ フェンスブロックのレンダリング。
    * - フェンスの外の `@startuml` 〜 `@enduml` のレンダリング (PlantUML)。
    *
@@ -443,6 +444,20 @@ export class MarkdownCompiler {
     md.use(headingIdPlugin, defaultSlugify);
 
     md.use(containerPlugin);
+
+    // 解析の後に差し替える。解析の段階では、SVG の data URL が拒否される。
+    /** デフォルトの画像レンダラー関数。 */
+    const defaultImage = md.renderer.rules.image!;
+    md.renderer.rules.image = (tokens, idx, imageOptions, env, slf) => {
+      /** 対象トークン。 */
+      const token = tokens[idx];
+      /** 差し替え後の URL。 */
+      const url = options.imageResolver?.(String(token.attrGet("src")));
+      if (url !== undefined) {
+        token.attrSet("src", url);
+      }
+      return defaultImage(tokens, idx, imageOptions, env, slf);
+    };
 
     /** デフォルトのフェンスレンダラー関数。 */
     const defaultFence = md.renderer.rules.fence?.bind(md.renderer.rules);

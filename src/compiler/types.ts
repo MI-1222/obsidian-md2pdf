@@ -103,6 +103,12 @@ export interface MarkdownCompilerOptions {
   fileReader?: (path: string) => string;
 
   /**
+   * 画像の `src` を差し替える関数。引数は markdown-it が出力する `src` で、
+   * 戻り値が `undefined` の画像は変えない。HTML で書いた `<img>` は対象にしない。
+   */
+  imageResolver?: (src: string) => string | undefined;
+
+  /**
    * Mermaid レンダリング設定オプション。
    */
   mermaid?: MermaidRenderOptions;
