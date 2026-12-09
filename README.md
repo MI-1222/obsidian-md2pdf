@@ -98,6 +98,13 @@ Obsidian の Markdown ノートを、TikZ 図・Mermaid 図・PlantUML・数式�
   - デスクトップでローカルの TeX で描けなかった場合 (「PC で失敗時にリモートへフォールバック」がオンの場合)
 - 図の TikZ のコードがサーバーへ送られます。
 
+#### サーバーを使う設定
+
+1. tex-tikz-server を起動する。起動の方法 (Docker、Cloud Run) は、[tex-tikz-server](https://github.com/MI-1222/tex-tikz-server) の README を参照する。
+2. 設定画面の「サーバー URL」に、サーバーの URL (例: `https://tikz.example.com`) を入力する。プラグインは、この URL に `/api/v1/render/tikz` を付けて要求を送る。
+3. 「API キー」に、サーバーに設定した API キー (サーバーの環境変数 `API_KEY` の値) を入力する。API キーは、ヘッダー `X-API-Key` で送られる。
+4. 「接続テストを実行」を押す。サーバーへの接続 (`/health`) と、小さな図の描画を試す。成功すると「TikZ サーバーに接続成功しました」と表示される。
+
 ## PlantUML の描画
 
 `plantuml` (または `puml`) のコードブロックか、コードブロックの外に書いた `@startuml` 〜 `@enduml` を、PlantUML サーバーの画像にします。図のソースは、設定した PlantUML サーバーへ送られます。既定のサーバーは `https://www.plantuml.com/plantuml` です。
@@ -137,6 +144,12 @@ Obsidian の設定画面の「Markdown to PDF Export」タブで、次の項目�
 | **外部サービス連携**         | PlantUML サーバー URL                 | PlantUML の描画サーバー                                                                                              | `https://www.plantuml.com/plantuml` |
 
 設定画面には Google Drive の入力欄がありますが、Google Drive の画像の埋め込みは未実装です。入力した値は使われません。
+
+---
+
+## トラブルシューティング
+
+TikZ の図が描けないときの確かめ方は、[docs/troubleshooting.md](docs/troubleshooting.md) を参照してください。
 
 ---
 
