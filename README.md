@@ -1,26 +1,36 @@
 # Markdown to PDF Export (`obsidian-md2pdf`)
 
-ObsidianのMarkdownノートを、TikZ図・Mermaid図・PlantUML・MathJax数式・GitHubアラートなどを忠実に反映した高精度なPDFとしてエクスポートするObsidianプラグインです。
+Obsidian の Markdown ノートを、TikZ 図・Mermaid 図・PlantUML・数式・GitHub アラートなどを反映した PDF として書き出す Obsidian プラグインです。
 
-デスクトップ版(macOS / Windows / Linux)だけでなく、モバイル版(iOS / Android)からのエクスポートにも対応しています。
+デスクトップ版 (macOS / Windows / Linux) とモバイル版 (iOS) から書き出せます。モバイル版には Obsidian 1.15.0 以上が必要です。Android は同じ方式で書き出しますが、動作を確認していません。
 
 ---
 
 ## 主な特徴
 
-- **TikZ ハイブリッドレンダリング**:
-  - デスクトップ環境ではローカルTeX環境(`uplatex` + `dvisvgm`)を利用して高速にSVG変換。
-  - モバイル環境やローカルTeX未導入環境では、[MI-1222/tex-tikz-server](https://github.com/MI-1222/tex-tikz-server) のTikZレンダリングAPI(Cloud Run等)へ自動フォールバック。
-- **Mermaid.js インプロセス描画**: 外部ツール不要でフローチャートやシーケンス図をSVG化。
-- **PlantUML レンダリング**: PlantUMLサーバー連携によるダイアグラム出力。
-- **MathJax3 数式サポート**: TeXスタイルのインライン数式・ディスプレイ数式に対応。
-- **リッチなMarkdown拡張構文**:
-  - GitHub スタイルアラート(`> [!NOTE]`, `> [!WARNING]` 等)
-  - タスクリスト(チェックボックス)
-  - シンタックスハイライト(`highlight.js`)
-  - カスタムコンテナ(`::: info` 等)
-  - ファイルインクルード構文
-- **柔軟なPDFレイアウト設定**: 用紙サイズ(A4/Letter等)、マージン、向き、テーマCSSのカスタマイズが可能。
+- **TikZ のハイブリッド描画**:
+  - デスクトップでは、ローカルの TeX (`uplatex` と `dvisvgm`) で SVG に変換します。
+  - モバイル、またはローカルの TeX で描けなかった場合は、[tex-tikz-server](https://github.com/MI-1222/tex-tikz-server) の API で描画します。サーバーの URL を設定した場合だけ使います。
+- **Mermaid のプロセス内描画**: 外部のツールを使わずに、フローチャートやシーケンス図を SVG にします。本文より広い図は本文の幅に、ページより高い図は 1 ページに縮めます。
+- **PlantUML**: PlantUML サーバーが返す画像を埋め込みます。
+- **数式 (MathJax 3)**: `$...$` のインライン数式と `$$...$$` のディスプレイ数式を SVG にします。本文より広い数式は本文の幅に縮めます (表の中の数式と、`\tag` の付いた数式は縮めません)。
+- **Markdown の拡張記法**:
+  - GitHub スタイルのアラート (`> [!NOTE]`、`> [!TIP]`、`> [!IMPORTANT]`、`> [!WARNING]`、`> [!CAUTION]`)
+  - タスクリスト (チェックボックス)
+  - シンタックスハイライト (`highlight.js`)
+  - カスタムコンテナ (`::: info`、`::: warning`、`::: tip`、`::: details`)
+  - ファイルのインクルード (`!!!include(パス)!!!`)
+- **Vault 内の画像**: `![説明](images/figure.png)` のような相対パスや Vault のルートからのパスの画像を、PDF に埋め込みます。
+- **PDF のレイアウト**: 用紙サイズ、向き、余白、テーマ、カスタム CSS を設定できます。
+
+### 変換しない記法
+
+次の記法は変換せず、文字列のまま PDF に出ます。
+
+- Obsidian のウィキリンク `[[...]]`、埋め込み `![[...]]`、ハイライト `==...==`、タグ `#tag`、脚注 `[^1]`
+- GitHub の 5 種類以外の callout (`> [!info]` など)
+
+ノートの先頭の frontmatter と、`%% ... %%` のコメントは PDF に出しません。
 
 ---
 
@@ -28,9 +38,9 @@ ObsidianのMarkdownノートを、TikZ図・Mermaid図・PlantUML・MathJax数�
 
 ### 手動インストール
 
-1. 本リポジトリの [Releases](../../releases) から最新の `main.js`, `manifest.json`, `styles.css` をダウンロードする。
-2. ObsidianのVault内にある `.obsidian/plugins/obsidian-md2pdf/` フォルダを作成し、ダウンロードしたファイルを配置する。
-3. Obsidianの設定 >「コミュニティプラグイン」を開き、「Markdown to PDF Export」を有効化する。
+1. 本リポジトリの [Releases](../../releases) から、最新の `main.js`、`manifest.json`、`styles.css` をダウンロードする。
+2. Obsidian の Vault 内に `.obsidian/plugins/obsidian-md2pdf/` フォルダを作成し、ダウンロードしたファイルを配置する。
+3. Obsidian の設定 >「コミュニティプラグイン」を開き、「Markdown to PDF Export」を有効化する。
 
 ---
 
@@ -38,45 +48,100 @@ ObsidianのMarkdownノートを、TikZ図・Mermaid図・PlantUML・MathJax数�
 
 ### 1. クイックエクスポート
 
-- コマンドパレット(`Ctrl/Cmd + P`)を開き、`md2pdf: Export active note to PDF (Quick)` を実行する。
-- 現在開いているノートがデフォルト設定でPDF化され、同一ディレクトリに出力される。
+- コマンドパレット (`Ctrl/Cmd + P`) を開き、`Export active note to PDF (Quick)` を実行する。
+- 現在開いているノートを、設定画面の値で PDF にする。
+  - デスクトップでは、ノートと同じフォルダに `<ノート名>.pdf` として保存する。同名のファイルがある場合は `<ノート名> (1).pdf` のように連番を付ける。
+  - モバイルでは、端末の共有の画面が開く。保存先や共有先はその画面で選ぶ。
 
 ### 2. 設定モーダル付きエクスポート
 
-- コマンドパレットで `md2pdf: Export active note to PDF (With Modal)` を実行、またはリボンアイコンをクリックする。
-- 用紙サイズ、マージン、向き、テーマ、出力ファイル名を指定してエクスポートできる。
+- 次のいずれかで、書き出しの設定モーダルを開く。
+  - コマンドパレットで `Export active note to PDF (With Modal)` を実行する。
+  - リボンのアイコン (`Export note to PDF`) をクリックする。
+  - ファイルの一覧やエディタの右クリックメニューで `Export to PDF` を選ぶ。
+- 出力先のパス、上書きの有無、用紙サイズ、向き、余白、テーマ、ハイライトのテーマ、背景の印刷、ヘッダー・フッターの表示を指定して書き出せる。
+
+### モバイルでの制限
+
+モバイルでは、Obsidian の PDF 出力の機能を使います。このため、デスクトップと次の点が異なります。
+
+- 出力先のパスと上書きの設定は使われません。PDF は共有の画面から保存します。
+- 余白は、四方とも 0 の場合は余白なし、それ以外は端末の既定の余白になります。設定の値 (例: `15mm`) はそのままは反映されません。
+- 背景の印刷と、ヘッダー・フッターの設定は反映されません。
+
+---
+
+## TikZ の描画
+
+`tikz` のコードブロックに、`tikzpicture` 環境を書きます。
+
+````markdown
+```tikz
+\begin{tikzpicture}
+  \draw (0,0) circle (1cm);
+\end{tikzpicture}
+```
+````
+
+### ローカルの TeX (デスクトップ)
+
+- `uplatex` と `dvisvgm` を使います。日本語を含む図には、TeX Live の日本語の環境 (`collection-langjapanese` など) が必要です。
+- macOS では、Finder や Dock から起動した Obsidian でも TeX を見つけられるよう、`/Library/TeX/texbin`、`/opt/homebrew/bin`、`/usr/local/bin` を探します。これ以外の場所にある TeX は見つかりません。
+- ローカルの TeX では、`tikz`、`amsmath`、`amssymb`、`amsfonts` を読み込みます。`pgfplots` など、これ以外のパッケージやライブラリを使う図は、ローカルでは描けません。
+
+### リモートの API (tex-tikz-server)
+
+- 設定画面でサーバーの URL を設定した場合だけ使います。URL が空のときは、ノートの内容を外部へ送りません。
+- 使う場面は次の 2 つです。
+  - モバイル (「モバイル環境でリモートサーバーを使用」がオンの場合)
+  - デスクトップでローカルの TeX で描けなかった場合 (「PC で失敗時にリモートへフォールバック」がオンの場合)
+- 図の TikZ のコードがサーバーへ送られます。
+
+## PlantUML の描画
+
+`plantuml` (または `puml`) のコードブロックか、コードブロックの外に書いた `@startuml` 〜 `@enduml` を、PlantUML サーバーの画像にします。図のソースは、設定した PlantUML サーバーへ送られます。既定のサーバーは `https://www.plantuml.com/plantuml` です。
 
 ---
 
 ## 記法サンプル
 
-各機能の具体的な記法については、[examples/](examples/) ディレクトリ配下のサンプルファイルを参照してください。
+各機能の記法は、[examples/](examples/) のサンプルを参照してください。各サンプルには、書き出した PDF があります。
 
 - [TikZ 描画サンプル](examples/tikz.md)
 - [Mermaid 描画サンプル](examples/mermaid.md)
-- [MathJax3 数式サンプル](examples/math.md)
-- [PlantUML 描画サンプル](examples/plantuml.md)
 - [Markdown 拡張記法サンプル](examples/markdown-syntax.md)
 
 ---
 
 ## 主な設定項目
 
-Obsidianの設定画面「Markdown to PDF Export」タブから以下の項目をカスタマイズできます。
+Obsidian の設定画面の「Markdown to PDF Export」タブで、次の項目を変更できます。
 
-| カテゴリ           | 設定項目                     | 説明                                                                               | デフォルト値                        |
-| :----------------- | :--------------------------- | :--------------------------------------------------------------------------------- | :---------------------------------- |
-| **TikZ 連携**      | リモートサーバー URL         | [tex-tikz-server](https://github.com/MI-1222/tex-tikz-server) のエンドポイント URL | `https://tex-tikz-server-...`       |
-|                    | API キー                     | サーバー認証用 API キー                                                            | 空                                  |
-|                    | モバイルでリモートを利用     | モバイル実行時にリモートAPIを使用するか                                            | `true`                              |
-|                    | PCでリモートへフォールバック | ローカルTeX未検出時にリモートAPIを使用するか                                       | `true`                              |
-| **PDF レイアウト** | 用紙サイズ                   | A4, Letter, Legal, A3, A5 など                                                     | `A4`                                |
-|                    | 向き                         | 縦向き (`portrait`) / 横向き (`landscape`)                                         | `portrait`                          |
-|                    | マージン                     | 上下左右のマージン指定                                                             | `15mm`                              |
-|                    | 背景グラフィックを印刷       | 背景色や背景画像の印刷有無                                                         | `true`                              |
-| **スタイル**       | テーマ                       | Default, Tomorrow, GitHub, Custom CSS                                              | `Default`                           |
-|                    | カスタム CSS                 | 追加で適用する独自の CSS スタイル                                                  | 空                                  |
-| **外部連携**       | PlantUML サーバー URL        | PlantUML レンダリングサーバー                                                      | `https://www.plantuml.com/plantuml` |
+| カテゴリ                     | 設定項目                              | 説明                                                                                                                 | 既定値                              |
+| :--------------------------- | :------------------------------------ | :------------------------------------------------------------------------------------------------------------------- | :---------------------------------- |
+| **TikZ サーバー設定**        | サーバー URL                          | [tex-tikz-server](https://github.com/MI-1222/tex-tikz-server) のエンドポイントの URL。空のときはリモートで描画しない | 空                                  |
+|                              | API キー                              | サーバーの認証用の API キー                                                                                          | 空                                  |
+|                              | モバイル環境でリモートサーバーを使用  | モバイルでリモートの API を使うか                                                                                    | オン                                |
+|                              | PC で失敗時にリモートへフォールバック | デスクトップでローカルの TeX で描けなかったときに、リモートの API を使うか                                           | オン                                |
+|                              | コンパイルの制限時間 (ミリ秒)         | TeX のコンパイルの制限時間。上限は 15000                                                                             | `10000`                             |
+| **PDF レイアウト設定**       | 用紙サイズ                            | `A4`、`A3`、`Letter`、`Legal`、`Tabloid`                                                                             | `A4`                                |
+|                              | ページの向き                          | 縦 (`portrait`) / 横 (`landscape`)                                                                                   | `portrait`                          |
+|                              | ページ余白                            | 上 / 右 / 下 / 左の余白                                                                                              | `15mm`                              |
+|                              | 背景色・画像の印刷                    | 背景色や背景画像を印刷するか                                                                                         | オン                                |
+|                              | ヘッダー・フッターの表示              | ヘッダーとフッターを表示するか (テンプレートは HTML で指定)                                                          | オフ                                |
+| **ドキュメントスタイル設定** | Markdown テーマ                       | `GitHub Light`、`GitHub Dark`、`Tomorrow`、`Default`、`Custom` (テーマの CSS を使わない)                             | `GitHub Light`                      |
+|                              | シンタックスハイライト テーマ         | `GitHub`、`Atom One Dark`、`Tomorrow`、`Default`                                                                     | `GitHub`                            |
+|                              | 改行を改行タグ (`<br>`) に変換        | 段落内の単一の改行を改行として扱うか                                                                                 | オフ                                |
+|                              | カスタム CSS                          | 追加で適用する CSS                                                                                                   | 空                                  |
+| **外部サービス連携**         | PlantUML サーバー URL                 | PlantUML の描画サーバー                                                                                              | `https://www.plantuml.com/plantuml` |
+
+設定画面には Google Drive の入力欄がありますが、Google Drive の画像の埋め込みは未実装です。入力した値は使われません。
+
+---
+
+## 既知の問題
+
+- iOS で、ページより高い Mermaid の図を書き出すと、直前の見出しだけが前のページに残る場合があります。図は 1 ページに収まります。
 
 ---
 
