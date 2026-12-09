@@ -1,7 +1,7 @@
 {
   "id": "obsidian-md2pdf",
   "name": "Markdown to PDF Export",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minAppVersion": "1.4.0",
   "description": "Export Markdown notes to PDF with TikZ, Mermaid and PlantUML diagrams and MathJax math.",
   "author": "MI-1222",
