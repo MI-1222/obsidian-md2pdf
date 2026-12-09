@@ -106,7 +106,8 @@ export default class Md2PdfPlugin extends Plugin {
         if (checking) {
           return true;
         }
-        this.exportFileQuick(file);
+        // 失敗は exportFileQuick が通知済みのため、ここでは未処理の拒否にしないだけにする。
+        void this.exportFileQuick(file).catch(() => {});
         return true;
       },
     });

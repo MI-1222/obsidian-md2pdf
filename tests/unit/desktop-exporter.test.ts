@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   createElectronPrintOptions,
   generateDesktopPdf,
@@ -188,6 +188,84 @@ describe("Desktop PDF Exporter (Electron printToPDF)", () => {
       ).rejects.toThrow("HTML のロードに失敗しました");
 
       expect(destroySpy).toHaveBeenCalled();
+    });
+
+    describe("loadURL の失敗後の後始末", () => {
+      /** 観測した未処理の拒否。 */
+      let unhandled: unknown[] = [];
+      /** 未処理の拒否を記録するリスナー。 */
+      const recordUnhandled = (reason: unknown) => {
+        unhandled.push(reason);
+      };
+
+      beforeEach(() => {
+        unhandled = [];
+        process.on("unhandledRejection", recordUnhandled);
+      });
+
+      afterEach(() => {
+        process.off("unhandledRejection", recordUnhandled);
+      });
+
+      it("loadURL が失敗しても、タイマーが発火した後に未処理の拒否が出ない。", async () => {
+        /** loadURL が例外で終わるモック BrowserWindow クラス。 */
+        class LoadUrlRejectBrowserWindow extends MockBrowserWindow {
+          loadURL = vi.fn().mockRejectedValue(new Error("loadURL failure"));
+        }
+
+        await expect(
+          generateDesktopPdf(
+            "<p>x</p>",
+            { timeoutMs: 20, renderDelayMs: 0 },
+            LoadUrlRejectBrowserWindow
+          )
+        ).rejects.toThrow("loadURL failure");
+
+        // タイマーが残っていれば、この間に発火して拒否が生じる。
+        await new Promise((resolve) => setTimeout(resolve, 60));
+
+        expect(unhandled).toEqual([]);
+      });
+
+      it("loadURL が失敗した時点で、ロード待機のタイマーが残らない。", async () => {
+        /** loadURL が例外で終わるモック BrowserWindow クラス。 */
+        class LoadUrlRejectBrowserWindow extends MockBrowserWindow {
+          loadURL = vi.fn().mockRejectedValue(new Error("loadURL failure"));
+        }
+
+        vi.useFakeTimers();
+        try {
+          await expect(
+            generateDesktopPdf("<p>x</p>", { renderDelayMs: 0 }, LoadUrlRejectBrowserWindow)
+          ).rejects.toThrow("loadURL failure");
+
+          expect(vi.getTimerCount()).toBe(0);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it("did-fail-load と loadURL の失敗が重なっても、未処理の拒否が出ない。", async () => {
+        /** イベントの失敗と loadURL の失敗が同時に起きるモック BrowserWindow クラス。 */
+        class DoubleFailBrowserWindow extends MockBrowserWindow {
+          loadURL = vi.fn().mockImplementation(async () => {
+            listeners["did-fail-load"]({}, -2, "ERR_FAILED");
+            throw new Error("loadURL failure");
+          });
+        }
+
+        await expect(
+          generateDesktopPdf(
+            "<p>x</p>",
+            { timeoutMs: 20, renderDelayMs: 0 },
+            DoubleFailBrowserWindow
+          )
+        ).rejects.toThrow("loadURL failure");
+
+        await new Promise((resolve) => setTimeout(resolve, 60));
+
+        expect(unhandled).toEqual([]);
+      });
     });
 
     it("タイムアウト発生時にエラーを投げ、リソースを破棄する。", async () => {
