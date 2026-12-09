@@ -1,9 +1,11 @@
+import { deepFreeze, type DeepReadonly } from "../utils/object";
 import type { Md2PdfSettings } from "./types";
 
 /**
  * obsidian-md2pdf プラグインのデフォルト設定値。
+ * 入れ子も含めて凍結しており、書き換えられない。実際の設定は `resolveSettings` で複製して使う。
  */
-export const DEFAULT_SETTINGS: Readonly<Md2PdfSettings> = {
+export const DEFAULT_SETTINGS: DeepReadonly<Md2PdfSettings> = deepFreeze<Md2PdfSettings>({
   tikz: {
     serverUrl: "",
     apiKey: "",
@@ -41,4 +43,4 @@ export const DEFAULT_SETTINGS: Readonly<Md2PdfSettings> = {
       refreshToken: "",
     },
   },
-};
+});

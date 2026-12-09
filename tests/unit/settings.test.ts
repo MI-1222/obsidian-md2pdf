@@ -152,6 +152,43 @@ describe("Md2PdfPlugin Settings Management", () => {
     );
   });
 
+  it("初回起動の設定を書き換えても、DEFAULT_SETTINGS が変わらない。", async () => {
+    const plugin = new Md2PdfPlugin(new App(), mockManifest);
+    vi.spyOn(plugin, "loadData").mockResolvedValue(null);
+
+    await plugin.loadSettings();
+    plugin.settings.tikz.serverUrl = "https://changed.example.com";
+    plugin.settings.pdf.margin.top = "99mm";
+
+    expect(DEFAULT_SETTINGS.tikz.serverUrl).toBe("");
+    expect(DEFAULT_SETTINGS.pdf.margin.top).toBe("15mm");
+  });
+
+  it("onload の前の設定も、DEFAULT_SETTINGS と共有しない。", () => {
+    const plugin = new Md2PdfPlugin(new App(), mockManifest);
+
+    expect(plugin.settings).toEqual(DEFAULT_SETTINGS);
+    expect(plugin.settings).not.toBe(DEFAULT_SETTINGS);
+    expect(plugin.settings.tikz).not.toBe(DEFAULT_SETTINGS.tikz);
+  });
+
+  it("保存データの不正な値は、読み込み時に既定値へ戻る。", async () => {
+    const plugin = new Md2PdfPlugin(new App(), mockManifest);
+    vi.spyOn(plugin, "loadData").mockResolvedValue({
+      pdf: { format: "B5", orientation: "diagonal" },
+      style: { theme: "solarized" },
+      tikz: { timeoutMs: "abc", serverUrl: "https://tikz.example.com" },
+    });
+
+    await plugin.loadSettings();
+
+    expect(plugin.settings.pdf.format).toBe("A4");
+    expect(plugin.settings.pdf.orientation).toBe("portrait");
+    expect(plugin.settings.style.theme).toBe("github-light");
+    expect(plugin.settings.tikz.timeoutMs).toBe(10000);
+    expect(plugin.settings.tikz.serverUrl).toBe("https://tikz.example.com");
+  });
+
   it("saveSettings の呼び出しで saveData が正しい引数で実行される。", async () => {
     const app = new App();
     const plugin = new Md2PdfPlugin(app, mockManifest);
