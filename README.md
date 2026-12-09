@@ -87,7 +87,8 @@ Obsidian の Markdown ノートを、TikZ 図・Mermaid 図・PlantUML・数式�
 
 - `uplatex` と `dvisvgm` を使います。日本語を含む図には、TeX Live の日本語の環境 (`collection-langjapanese` など) が必要です。
 - macOS では、Finder や Dock から起動した Obsidian でも TeX を見つけられるよう、`/Library/TeX/texbin`、`/opt/homebrew/bin`、`/usr/local/bin` を探します。これ以外の場所にある TeX は見つかりません。
-- ローカルの TeX では、`tikz`、`amsmath`、`amssymb`、`amsfonts` を読み込みます。`pgfplots` など、これ以外のパッケージやライブラリを使う図は、ローカルでは描けません。
+- ローカルの TeX では、tex-tikz-server と同じ文書の雛形を使います。文書クラスは `jsarticle` (`standalone` 経由) で、`amsmath`、`amssymb` と、TikZ のライブラリ `arrows.meta`、`positioning`、`calc`、`backgrounds`、`quotes`、`angles`、`fpu` を読み込みます。
+- `pgfplots` は、TeX に入っている場合だけ読み込みます。`pgfplots` の図 (`axis` 環境など) をローカルで描くには、`pgfplots` が必要です (BasicTeX などの小さな環境には入っていません)。
 
 ### リモートの API (tex-tikz-server)
 

@@ -27,6 +27,31 @@ const TIKZ_RESPONSE_MARGIN_MS = 5000;
 /** macOS で TeX のコマンドと、TeX が呼び出す外部コマンドが置かれる標準のディレクトリ。 */
 const MACOS_TEX_DIRECTORIES = ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"];
 
+/**
+ * ローカルの TeX で使う文書の雛形のうち、追加のプリアンブルより前の部分。
+ * 同じノートがローカルとリモートで同じ結果になるよう、tex-tikz-server の雛形に揃える。
+ *
+ * - `pgfsysdriver` と文書クラスの `dvisvgm` は、TikZ と graphicx に dvisvgm 用のドライバを使わせる。
+ *   指定しないと、回転や拡大が PostScript の special になり、SVG に反映されない。
+ * - `pgfplots` は、ファイルがある場合だけ読み込む。サーバーは常に読み込むが、
+ *   BasicTeX などの小さな環境には無く、無条件に読み込むと `pgfplots` を使わない図まで描けなくなる。
+ */
+const LOCAL_TEX_TEMPLATE_HEAD = `\\def\\pgfsysdriver{pgfsys-dvisvgm.def}
+\\documentclass[dvisvgm, uplatex, tikz, border=0pt, class=jsarticle]{standalone}
+\\usetikzlibrary{arrows.meta, positioning, calc, backgrounds, quotes, angles, fpu}
+\\usepackage{amsmath, amssymb}
+\\IfFileExists{pgfplots.sty}{%
+  \\usepackage{pgfplots}%
+  \\pgfplotsset{
+    compat=1.18,
+    every axis/.append style={
+      restrict y to domain=-1000:1000,
+      restrict x to domain=-1000:1000
+    }
+  }%
+}{}
+`;
+
 /** TikZ キャッシュに残す件数の上限。 */
 const TIKZ_CACHE_MAX_ENTRIES = 100;
 
@@ -270,6 +295,7 @@ function createTexEnv(): NodeJS.ProcessEnv | undefined {
 /**
  * デスクトップ環境でローカルの TeX コマンド (uplatex -> dvisvgm) を実行して SVG を生成する。
  * macOS では、TeX の標準の置き場所を `PATH` に補って実行する。
+ * 文書は、tex-tikz-server と同じ雛形 (`LOCAL_TEX_TEMPLATE_HEAD`) で作る。
  *
  * @param code - TikZ コード。
  * @param options - レンダラー設定オプション。
@@ -303,12 +329,8 @@ export async function renderTikzLocal(
   /** 追加プリアンブル定義。 */
   const preamble = options.preamble ? `${options.preamble}\n` : "";
   /** コンパイル対象の完全な LaTeX ドキュメントソース。 */
-  const texSource = `\\documentclass[dvisvgm]{standalone}
-\\usepackage{tikz}
-\\usepackage{amsmath}
-\\usepackage{amssymb}
-\\usepackage{amsfonts}
-${preamble}\\begin{document}
+  const texSource = `${LOCAL_TEX_TEMPLATE_HEAD}${preamble}\\errorcontextlines=10
+\\begin{document}
 ${code}
 \\end{document}
 `;
