@@ -12,12 +12,14 @@ import { DEFAULT_SETTINGS, Md2PdfSettingTab, type Md2PdfSettings } from "./setti
 import { deepMerge } from "./utils/object";
 import { PdfExportModal } from "./ui/export-modal";
 import { MarkdownCompiler } from "./compiler/markdown-compiler";
+import { collectVaultResources } from "./compiler/vault-resources";
 import { clearTikzCache } from "./compiler/renderers/tikz";
 import { generateHtmlDocument } from "./styles/css-builder";
 import { generateDesktopPdf } from "./pdf/desktop-exporter";
 import { printMobileDocument } from "./pdf/mobile-exporter";
 import { savePdfToVault, PdfNotifier } from "./pdf/pdf-saver";
 import { AppPlatform } from "./utils/platform";
+import { createVaultFileSource } from "./utils/vault-file-source";
 
 /** Obsidian Markdown to PDF エクスポートプラグインのエントリポイントクラス。 */
 export default class Md2PdfPlugin extends Plugin {
@@ -183,9 +185,18 @@ export default class Md2PdfPlugin extends Plugin {
       /** 1. Markdown 読み込み */
       const markdownContent = await this.app.vault.read(file);
 
+      /** インクルード先と画像の内容。変換は同期のため、先に読み込む。 */
+      const resources = await collectVaultResources(
+        markdownContent,
+        file.path,
+        createVaultFileSource(this.app, file.path)
+      );
+
       /** 2. HTML コンパイル */
       const compiler = new MarkdownCompiler({
         breaks: this.settings.style.breaks,
+        fileReader: resources.readInclude,
+        imageResolver: resources.findImage,
         tikz: {
           serverUrl: this.settings.tikz.serverUrl,
           apiKey: this.settings.tikz.apiKey,

@@ -263,6 +263,13 @@ span.md2pdf-math-error {
   background-color: rgba(248, 81, 73, 0.1);
 }
 
+/* 展開できなかったインクルード。文の途中にも現れるため、枠を付けない。 */
+.md2pdf-include-error {
+  color: #f85149;
+  font-weight: bold;
+  background-color: rgba(248, 81, 73, 0.1);
+}
+
 /*
  * 本文より幅の広い数式は、縦横比を保って縮める。行内の数式は改行できないため、次の行へ送ってから縮める。
  * \\tag を持つ数式の SVG は viewBox が無く、height: auto で高さが崩れるため、対象にしない。

@@ -8,11 +8,13 @@ import type {
   Md2PdfSettings,
 } from "../settings/types";
 import { MarkdownCompiler } from "../compiler/markdown-compiler";
+import { collectVaultResources } from "../compiler/vault-resources";
 import { generateHtmlDocument } from "../styles/css-builder";
 import { generateDesktopPdf } from "../pdf/desktop-exporter";
 import { printMobileDocument } from "../pdf/mobile-exporter";
 import { savePdfToVault, PdfNotifier } from "../pdf/pdf-saver";
 import { AppPlatform } from "../utils/platform";
+import { createVaultFileSource } from "../utils/vault-file-source";
 
 /** Md2PdfPlugin の最小限のインターフェース。 */
 export interface Md2PdfPluginLike {
@@ -282,9 +284,18 @@ export class PdfExportModal extends Modal {
       /** 1. Markdown 本文の読み込み。 */
       const markdownContent = await this.plugin.app.vault.read(this.file);
 
+      /** インクルード先と画像の内容。変換は同期のため、先に読み込む。 */
+      const resources = await collectVaultResources(
+        markdownContent,
+        this.file.path,
+        createVaultFileSource(this.plugin.app, this.file.path)
+      );
+
       /** 2. Markdown から HTML へのコンパイル。 */
       const compiler = new MarkdownCompiler({
         breaks: this.plugin.settings.style.breaks,
+        fileReader: resources.readInclude,
+        imageResolver: resources.findImage,
         tikz: {
           serverUrl: this.plugin.settings.tikz.serverUrl,
           apiKey: this.plugin.settings.tikz.apiKey,

@@ -300,7 +300,7 @@ $$
     expect(breaksHtml).toContain("<br>");
   });
 
-  it("fileReader を指定して markdown-it-include を利用できる。", () => {
+  it("fileReader を指定してファイルをインクルードできる。", () => {
     const customCompiler = new MarkdownCompiler({
       fileReader: (filePath: string) => {
         if (filePath.includes("sub.md")) {
@@ -313,7 +313,7 @@ $$
     const md = `
 メインファイル。
 
-:[include](sub.md)
+!!!include(sub.md)!!!
 `;
 
     const html = customCompiler.render(md);
@@ -371,7 +371,7 @@ $$
 
   it("frontmatter の中のインクルード構文は読み込まない。", () => {
     const fileReader = vi.fn(() => "読み込んだ内容");
-    const html = compiler.render('---\nref: ":[a](a.md)"\n---\n本文', { fileReader });
+    const html = compiler.render('---\nref: "!!!include(a.md)!!!"\n---\n本文', { fileReader });
 
     expect(fileReader).not.toHaveBeenCalled();
     expect(html).toBe("<p>本文</p>\n");
@@ -680,5 +680,38 @@ describe("stripFrontmatter", () => {
     { name: "行末のコメントの中だけのコロン", input: "---\n本文 # 注: 値\n---\n" },
   ])("$name の場合は入力を変えない。", ({ input }) => {
     expect(stripFrontmatter(input)).toBe(input);
+  });
+});
+
+describe("imageResolver", () => {
+  /** 画像の `src` を data URL にする解決関数。`none.png` は解決しない。 */
+  const imageResolver = (src: string) =>
+    src === "none.png" ? undefined : "data:image/svg+xml;base64,PHN2Zy8+";
+
+  /** 変換の出力にある、画像の `src` の一覧。 */
+  function renderSources(markdown: string): (string | null)[] {
+    const template = document.createElement("template");
+    template.innerHTML = new MarkdownCompiler({ imageResolver }).render(markdown);
+    return Array.from(template.content.querySelectorAll("img"), (img) => img.getAttribute("src"));
+  }
+
+  it.each([
+    ["インラインの画像", "![a](x.svg)"],
+    ["参照形式の画像", "![a][ref]\n\n[ref]: x.svg"],
+    ["リンクの中の画像", "[![a](x.svg)](https://example.com)"],
+    ["コンテナの題名の画像", "::: info ![a](x.svg)\n本文\n:::"],
+  ])("%sの src を差し替え、サニタイズの後も残すことに成功。", (_name, markdown) => {
+    expect(renderSources(markdown)).toEqual(["data:image/svg+xml;base64,PHN2Zy8+"]);
+  });
+
+  it.each([
+    ["解決しない画像", "none.png", "none.png"],
+    ["差し替えた画像", "x.svg", "data:image/svg+xml;base64,PHN2Zy8+"],
+  ])("%sの代替の文字と題名を残すことに成功。", (_name, src, expected) => {
+    const html = new MarkdownCompiler({ imageResolver }).render(`![代替](${src} "題")`);
+
+    expect(html).toContain(`src="${expected}"`);
+    expect(html).toContain('alt="代替"');
+    expect(html).toContain('title="題"');
   });
 });
