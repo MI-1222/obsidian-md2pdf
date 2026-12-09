@@ -53,8 +53,8 @@ describe("TikZ Hybrid Renderer", () => {
     /** Finder や Dock から起動した macOS のアプリが持つ PATH。 */
     const guiPath = "/usr/bin:/bin:/usr/sbin:/sbin";
 
-    /** `execFile` に渡されたコマンド名とオプション。 */
-    type ExecCall = { command: string; options: childProcess.ExecFileOptions };
+    /** `execFile` に渡されたコマンド名、引数、オプション。 */
+    type ExecCall = { command: string; args: string[]; options: childProcess.ExecFileOptions };
 
     /**
      * `execFile` を差し替え、呼び出しを記録する。
@@ -67,11 +67,11 @@ describe("TikZ Hybrid Renderer", () => {
       const calls: ExecCall[] = [];
       vi.spyOn(childProcess, "execFile").mockImplementation(((
         command: string,
-        _args: string[],
+        args: string[],
         options: childProcess.ExecFileOptions,
         callback: (error: Error | null, stdout: string, stderr: string) => void
       ) => {
-        calls.push({ command, options });
+        calls.push({ command, args, options });
         if (command === "dvisvgm") {
           fs.writeFileSync(path.join(String(options.cwd), "document.svg"), mockSvg, "utf-8");
         }
@@ -130,6 +130,34 @@ describe("TikZ Hybrid Renderer", () => {
         // `env` は環境全体を置き換えるため、一部の変数だけを渡す誤りも検出する。
         expect(options.env).toBeUndefined();
       }
+    });
+
+    it("dvisvgm に TeX Live の日本語のフォントの対応表を、既定の表への追加として渡す。", async () => {
+      vi.spyOn(AppPlatform, "isMacOS").mockReturnValue(false);
+      /** 呼び出しの記録。 */
+      const calls = mockExecFile();
+
+      await renderTikzLocal(sampleTikzCode);
+
+      // `+` が無いと、dvisvgm は既定の対応表 (`ps2pk.map` など) を読まなくなる。
+      // `uplatex` の引数と、dvisvgm の既存のオプションが変わらないことも併せて調べる。
+      expect(calls.map(({ command, args }) => ({ command, args }))).toEqual([
+        {
+          command: "uplatex",
+          args: ["-interaction=nonstopmode", "-halt-on-error", "document.tex"],
+        },
+        {
+          command: "dvisvgm",
+          args: [
+            "--no-fonts",
+            "--exact",
+            "--fontmap=+kanjix.map",
+            "document.dvi",
+            "-o",
+            "document.svg",
+          ],
+        },
+      ]);
     });
   });
 

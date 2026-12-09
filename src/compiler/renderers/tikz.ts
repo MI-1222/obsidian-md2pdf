@@ -349,9 +349,12 @@ ${code}
     );
 
     // 2. dvisvgm による SVG 変換。
+    // dvisvgm は既定では TeX Live の日本語のフォントの対応表 `kanjix.map` を読まず、
+    // 日本語の文字の図形を作れない。`+` を付けて既定の対応表に追加する。
+    // 表が見つからない環境でも、dvisvgm は警告を出すだけで変換を続ける。
     await execPromise(
       "dvisvgm",
-      ["--no-fonts", "--exact", "document.dvi", "-o", "document.svg"],
+      ["--no-fonts", "--exact", "--fontmap=+kanjix.map", "document.dvi", "-o", "document.svg"],
       tempDir,
       timeout
     );
