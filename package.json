@@ -23,6 +23,7 @@
     "builtin-modules": "^5.0.0",
     "esbuild": "^0.25.0",
     "jsdom": "^26.0.0",
+    "obsidian": "1.13.1",
     "openapi-typescript": "^7.6.1",
     "prettier": "^3.5.3",
     "tslib": "^2.8.1",
@@ -36,11 +37,8 @@
     "markdown-it-checkbox": "^1.1.0",
     "markdown-it-container": "^4.0.0",
     "markdown-it-github-alerts": "^1.0.1",
-    "markdown-it-include": "^2.0.0",
-    "markdown-it-mathjax3": "^5.2.0",
     "mathjax-full": "^3.2.2",
     "mermaid": "^11.17.2",
-    "obsidian": "latest",
     "plantuml-encoder": "^1.4.0"
   }
 }
