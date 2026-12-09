@@ -53,8 +53,16 @@ describe("TikZ Hybrid Renderer", () => {
     /** Finder や Dock から起動した macOS のアプリが持つ PATH。 */
     const guiPath = "/usr/bin:/bin:/usr/sbin:/sbin";
 
-    /** `execFile` に渡されたコマンド名、引数、オプション。 */
-    type ExecCall = { command: string; args: string[]; options: childProcess.ExecFileOptions };
+    /**
+     * `execFile` に渡されたコマンド名、引数、オプション。
+     * `uplatex` の呼び出しでは、作業ディレクトリの `document.tex` の内容も記録する。
+     */
+    type ExecCall = {
+      command: string;
+      args: string[];
+      options: childProcess.ExecFileOptions;
+      texSource?: string;
+    };
 
     /**
      * `execFile` を差し替え、呼び出しを記録する。
@@ -71,7 +79,12 @@ describe("TikZ Hybrid Renderer", () => {
         options: childProcess.ExecFileOptions,
         callback: (error: Error | null, stdout: string, stderr: string) => void
       ) => {
-        calls.push({ command, args, options });
+        /** `uplatex` に渡された文書。コマンドの実行後は作業ディレクトリごと消える。 */
+        const texSource =
+          command === "uplatex"
+            ? fs.readFileSync(path.join(String(options.cwd), "document.tex"), "utf-8")
+            : undefined;
+        calls.push({ command, args, options, texSource });
         if (command === "dvisvgm") {
           fs.writeFileSync(path.join(String(options.cwd), "document.svg"), mockSvg, "utf-8");
         }
@@ -159,6 +172,51 @@ describe("TikZ Hybrid Renderer", () => {
         },
       ]);
     });
+
+    /** tex-tikz-server と同じ文書の雛形の、プリアンブルの前の部分。 */
+    const templateHead = [
+      "\\def\\pgfsysdriver{pgfsys-dvisvgm.def}",
+      "\\documentclass[dvisvgm, uplatex, tikz, border=0pt, class=jsarticle]{standalone}",
+      "\\usetikzlibrary{arrows.meta, positioning, calc, backgrounds, quotes, angles, fpu}",
+      "\\usepackage{amsmath, amssymb}",
+      "\\IfFileExists{pgfplots.sty}{%",
+      "  \\usepackage{pgfplots}%",
+      "  \\pgfplotsset{",
+      "    compat=1.18,",
+      "    every axis/.append style={",
+      "      restrict y to domain=-1000:1000,",
+      "      restrict x to domain=-1000:1000",
+      "    }",
+      "  }%",
+      "}{}",
+    ].join("\n");
+
+    it.each([
+      {
+        name: "追加のプリアンブルが無い場合",
+        preamble: undefined,
+        expectedPreamble: "",
+      },
+      {
+        name: "追加のプリアンブルを、雛形のパッケージの後、本文の前に置く場合",
+        preamble: "\\usepackage{bm}",
+        expectedPreamble: "\\usepackage{bm}\n",
+      },
+    ])(
+      "uplatex に tex-tikz-server と同じ雛形の文書を渡す ($name)。",
+      async ({ preamble, expectedPreamble }) => {
+        vi.spyOn(AppPlatform, "isMacOS").mockReturnValue(false);
+        /** 呼び出しの記録。 */
+        const calls = mockExecFile();
+
+        await renderTikzLocal(sampleTikzCode, { preamble });
+
+        // `pgfplots` は、無い環境 (BasicTeX など) でも他の図を描けるよう、ファイルがある場合だけ読み込む。
+        expect(calls[0].texSource).toBe(
+          `${templateHead}\n${expectedPreamble}\\errorcontextlines=10\n\\begin{document}\n${sampleTikzCode}\n\\end{document}\n`
+        );
+      }
+    );
   });
 
   describe("renderTikzRemote", () => {
